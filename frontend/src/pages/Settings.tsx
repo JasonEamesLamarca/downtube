@@ -4,7 +4,7 @@ import { endpoints } from '../api/endpoints';
 import type { SettingsOut, SettingsUpdate } from '../api/types';
 import { useMe, ME_KEY } from '../auth';
 import { ErrorNote, Modal, PageHeader, ProgressBar, ResolutionNote, ResolutionSelect, Spinner } from '../components/ui';
-import { formatBytes } from '../lib/format';
+import { formatBytes, formatRelative } from '../lib/format';
 import { fieldErrors } from '../lib/errors';
 import { GoogleSection } from '../components/GoogleSettings';
 import { MANAGE_LOGIN_URL } from '../components/ManagePermission';
@@ -16,7 +16,10 @@ export function diffSettings(orig: SettingsOut, cur: SettingsOut): SettingsUpdat
     if (cur[k] !== orig[k]) out[k] = cur[k];
   }
   // Wire conventions: 0 = unlimited bandwidth, "" = download window always.
+  // 0 = no daily volume limit.
   if ('bandwidth_limit_kbps' in out && out.bandwidth_limit_kbps === null) out.bandwidth_limit_kbps = 0;
+  if ('daily_video_limit' in out && out.daily_video_limit === null) out.daily_video_limit = 0;
+  if ('daily_gb_limit' in out && out.daily_gb_limit === null) out.daily_gb_limit = 0;
   if ('download_window' in out && !out.download_window) out.download_window = '';
   return out as SettingsUpdate;
 }
@@ -159,6 +162,35 @@ function ReleaseDateBackfill() {
   );
 }
 
+/** Decimal GB, the unit of the daily limit. */
+const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
+
+/** Default limits: 3/4 of the lowest volume that triggered YouTube's bot check (664 videos, 215 GB in 24 h). */
+const DEFAULT_DAILY_VIDEOS = 498;
+const DEFAULT_DAILY_GB = 161;
+
+function VolumeInfo() {
+  const v = useQuery({ queryKey: ['download-volume'], queryFn: endpoints.downloadVolume, refetchInterval: 60000 });
+  if (!v.data) return v.error ? <ErrorNote error={v.error} /> : null;
+  const d = v.data;
+  const of = (used: string, limit: string | null) => (limit ? `${used} of ${limit}` : used);
+  return (
+    <div role="note" aria-label="Recent downloads" className="rounded-sm border border-sky-300 bg-sky-50 p-3 text-sm text-sky-900 dark:border-sky-700 dark:bg-sky-950 dark:text-sky-100">
+      <p className="font-medium">Recent downloads from YouTube</p>
+      <ul className="mt-1 list-disc pl-5">
+        <li>Last 24 hours: {of(`${d.last_24h_videos} video(s)`, d.daily_video_limit ? String(d.daily_video_limit) : null)}, {of(gb(d.last_24h_bytes), d.daily_gb_limit ? `${d.daily_gb_limit} GB` : null)}.</li>
+        <li>Last 48 hours: {d.last_48h_videos} video(s), {gb(d.last_48h_bytes)}.</li>
+      </ul>
+      {d.limited_until && <p className="mt-1 font-medium">The limit is reached: new downloads continue {formatRelative(d.limited_until)}.</p>}
+      <p className="mt-2">
+        YouTube asks a server to prove it is not a bot when one IP address downloads too much. On the server DownTube was developed on,
+        this happened after 664 videos (268 GB) and after 949 videos (215 GB) in 24 hours, following about 10 hours of nonstop downloading.
+        The defaults ({DEFAULT_DAILY_VIDEOS} videos, {DEFAULT_DAILY_GB} GB) are 3/4 of the lowest of those. Videos you import yourself do not count.
+      </p>
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   const me = useMe();
   const qc = useQueryClient();
@@ -280,6 +312,15 @@ export default function SettingsPage() {
             <input id={`${uid}-bw`} type="number" min={64} className="input block w-40" value={form.bandwidth_limit_kbps ?? ''}
               onChange={(e) => set('bandwidth_limit_kbps', e.target.value === '' ? null : Number(e.target.value))} />
           </Field>
+          <Field label="Daily limit: videos per 24 hours (empty for no limit)" htmlFor={`${uid}-dvl`} error={errs.daily_video_limit} hint={`Counted over any rolling 24 hours. Default ${DEFAULT_DAILY_VIDEOS}.`}>
+            <input id={`${uid}-dvl`} type="number" min={1} className="input block w-40" value={form.daily_video_limit ?? ''}
+              onChange={(e) => set('daily_video_limit', e.target.value === '' ? null : Number(e.target.value))} />
+          </Field>
+          <Field label="Daily limit: GB per 24 hours (empty for no limit)" htmlFor={`${uid}-dgl`} error={errs.daily_gb_limit} hint={`1 GB = 1,000,000,000 bytes. Default ${DEFAULT_DAILY_GB}.`}>
+            <input id={`${uid}-dgl`} type="number" min={1} className="input block w-40" value={form.daily_gb_limit ?? ''}
+              onChange={(e) => set('daily_gb_limit', e.target.value === '' ? null : Number(e.target.value))} />
+          </Field>
+          <VolumeInfo />
           <Field label="Download window (HH:MM-HH:MM, empty for always)" htmlFor={`${uid}-win`} error={winErr ?? errs.download_window} hint="Local time in the configured timezone.">
             <input id={`${uid}-win`} className="input block w-48" placeholder="01:00-07:00" value={form.download_window ?? ''} onChange={(e) => set('download_window', e.target.value)} />
           </Field>

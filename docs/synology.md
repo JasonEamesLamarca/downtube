@@ -133,6 +133,10 @@ resources. Recommended starting settings:
 - Keep **max concurrent downloads** at 1 or 2 (the default is 2).
 - Set a **download window**, for example `01:00-07:00`, so downloads run overnight.
 - Set a **bandwidth limit** if the NAS also serves streams during the day.
+- Keep the **daily download limit** (default 498 videos and 161 GB per 24 hours). YouTube asks an
+  IP address that downloads more than a few hundred videos a day to prove it is not a bot, and
+  then blocks it for hours to days. Settings → Downloads shows what was downloaded in the last 24
+  and 48 hours.
 - Keep the **minimum free space** setting (default 100 GB) so the archive volume never fills completely.
 - Limit memory, not CPU: the compose file sets `mem_limit: 2g`. DSM kernels refuse CPU quotas, so do not
   add `cpus:` or a CPU limit in Container Manager.

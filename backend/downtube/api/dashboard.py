@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from downtube.api.views import quota_info, storage_info, user_video_ids
 from downtube.auth.deps import current_user, request_db
-from downtube.downloads import bot_guard
+from downtube.downloads import bot_guard, volume_guard
 from downtube.downloads.manager import utcnow
 from downtube.models import (
     AccountStatus,
@@ -23,7 +23,7 @@ from downtube.models import (
     VideoSource,
 )
 from downtube.schemas import Dashboard, SyncRunOut
-from downtube.settings_service import get_value
+from downtube.settings_service import get_settings, get_value
 
 router = APIRouter(tags=["dashboard"])
 
@@ -83,6 +83,7 @@ def dashboard(user: User = Depends(current_user), db: Session = Depends(request_
         current_speed_bps=float(speed or 0.0),
         downloads_paused_until=paused_until,
         bot_checks_in_a_row=bot_checks,
+        downloads_limited_until=volume_guard.limited_until(db, get_settings(db), utcnow()),
         storage=storage_info(db),
         quota=quota_info(),
         likes_mode=get_value(db, "likes_mode"),

@@ -8,7 +8,7 @@ ARG NODE_IMAGE=node:24.22.3-alpine3.24
 ARG BUILDPLATFORM=linux/amd64
 ARG PYTHON_IMAGE=python:3.12.16-slim-bookworm
 ARG DENO_VERSION=2.9.8
-ARG YTDLP_VERSION=2026.10.26
+ARG YTDLP_VERSION=2026.11.23
 
 # ---------------------------------------------------------------------------
 # Stage: frontend. Output is platform-independent static files, so run on the

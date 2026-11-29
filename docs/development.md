@@ -139,7 +139,10 @@ Priorities: liked videos are queued at priority 10, rule-driven new uploads at 5
 Lower numbers run first.
 
 Worker concurrency is `max_concurrent_downloads`. A worker only claims a job inside the download
-window and when free space exceeds the `min_free_gb` threshold plus the estimated size.
+window, when no bot-check pause is running, when the daily volume limit leaves room
+(`downloads/volume_guard.py`: `daily_video_limit` videos and `daily_gb_limit` GB fetched from
+YouTube in any rolling 24 hours) and when free space exceeds the `min_free_gb` threshold plus the
+estimated size.
 
 ## Testing
 

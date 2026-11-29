@@ -106,6 +106,18 @@ class BotCheckRetryOut(ApiModel):
     resumed: bool  # False: downloads were not paused
 
 
+class DownloadVolume(ApiModel):
+    """Downloads fetched from YouTube recently, against the daily volume limit."""
+
+    last_24h_videos: int
+    last_24h_bytes: int
+    last_48h_videos: int
+    last_48h_bytes: int
+    daily_video_limit: int | None  # None = no limit
+    daily_gb_limit: int | None
+    limited_until: datetime | None  # set while a limit is reached
+
+
 class Dashboard(ApiModel):
     account_email: str | None
     account_status: str
@@ -119,6 +131,7 @@ class Dashboard(ApiModel):
     current_speed_bps: float
     downloads_paused_until: datetime | None = None  # YouTube bot check: all downloads wait until then
     bot_checks_in_a_row: int = 0
+    downloads_limited_until: datetime | None = None  # daily volume limit reached: new downloads wait
     storage: StorageInfo
     quota: QuotaInfo
     likes_mode: LikesModeT
@@ -351,6 +364,8 @@ class SettingsOut(ApiModel):
     max_concurrent_downloads: int = Field(ge=1, le=8)
     bandwidth_limit_kbps: int | None = Field(default=None, ge=64)  # None = unlimited
     download_window: str | None  # "HH:MM-HH:MM" local time, None = always
+    daily_video_limit: int | None = Field(default=None, ge=1)  # videos per rolling 24 h, None = no limit
+    daily_gb_limit: int | None = Field(default=None, ge=1)  # GB per rolling 24 h, None = no limit
     min_free_gb: int = Field(ge=1)
     large_channel_threshold: int = Field(ge=1)  # videos; above this, confirmation required
     write_thumbnails: bool
@@ -380,6 +395,8 @@ class SettingsUpdate(ApiModel):
     max_concurrent_downloads: int | None = Field(default=None, ge=1, le=8)
     bandwidth_limit_kbps: int | None = Field(default=None, ge=0)  # 0 = unlimited
     download_window: str | None = None  # "" = always
+    daily_video_limit: int | None = Field(default=None, ge=0)  # 0 = no limit
+    daily_gb_limit: int | None = Field(default=None, ge=0)  # 0 = no limit
     min_free_gb: int | None = Field(default=None, ge=1)
     large_channel_threshold: int | None = Field(default=None, ge=1)
     write_thumbnails: bool | None = None

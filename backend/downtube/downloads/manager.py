@@ -33,7 +33,7 @@ from sqlalchemy import select, update
 from downtube import runtime_status
 from downtube.config import get_config
 from downtube.db import read_session, write_session
-from downtube.downloads import bot_guard, jobs
+from downtube.downloads import bot_guard, jobs, volume_guard
 from downtube.downloads.adapter import Cancelled, DownloaderAdapter, DownloadError, Progress, YtDlpAdapter
 from downtube.downloads.policy import (
     Selection,
@@ -447,6 +447,8 @@ class DownloadManager:
             if not in_download_window(st.download_window, st.timezone, now):
                 return None
             if bot_guard.paused_until(s, now) is not None:  # YouTube bot check: everything waits
+                return None
+            if volume_guard.limited_until(s, st, now) is not None:  # daily volume limit reached
                 return None
             job = s.scalar(
                 select(DownloadJob)

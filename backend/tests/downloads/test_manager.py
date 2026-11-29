@@ -3,10 +3,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from helpers import login
 from sqlalchemy import select
 
 from downtube.db import read_session, write_session
-from downtube.downloads import bot_guard, jobs
+from downtube.downloads import bot_guard, jobs, volume_guard
 from downtube.downloads.adapter import Cancelled, DownloadError, Progress
 from downtube.downloads.manager import DownloadManager, backoff_seconds, in_download_window, recover_on_startup
 from downtube.downloads.policy import Selection
@@ -24,6 +25,7 @@ from downtube.models import (
     Video,
     VideoSource,
 )
+from downtube.settings_service import get_settings
 
 from .yt_fixtures import ladder
 
@@ -373,3 +375,80 @@ def test_retry_now_makes_held_jobs_due(mgr):
         assert bot_guard.retry_now(s, datetime.now(UTC)) is False  # nothing left to end
     assert get_job(jid).next_attempt_at is None
     assert m.claim() == jid
+
+
+# --------------------------------------------------------------------------- daily volume limit
+
+
+def add_finished(n, size, finished_at, imported=False):
+    """``n`` completed downloads of ``size`` bytes each, finished at ``finished_at``."""
+    with write_session() as s:
+        for i in range(n):
+            vid = f"v{finished_at:%H%M%S}{i:03d}{int(imported)}"[:11]
+            s.add(Video(id=vid, channel_id=None))
+            s.flush()
+            mf = MediaFile(
+                video_id=vid, root_path="/a", rel_path=f"{vid}.mp4", container="mp4", width=1, height=1, size_bytes=size
+            )
+            s.add(mf)
+            s.flush()
+            s.add(
+                DownloadJob(
+                    video_id=vid,
+                    status=JobStatus.completed,
+                    finished_at=finished_at,
+                    media_file_id=mf.id,
+                    selection={"imported": True} if imported else {"height": 1},
+                )
+            )
+
+
+def test_volume_defaults_are_three_quarters_of_the_observed_trigger(client):
+    with read_session() as s:
+        st = get_settings(s)
+    assert (st.daily_video_limit, st.daily_gb_limit) == (498, 161)  # 3/4 of 664 videos, 215 GB
+
+
+def test_video_limit_blocks_claim_until_the_window_rolls(mgr):
+    _, jid = seed()
+    set_setting("daily_video_limit", 3)
+    now = datetime.now(UTC)
+    add_finished(1, 10, now - timedelta(hours=20))
+    add_finished(2, 10, now - timedelta(hours=2))
+    add_finished(5, 10, now - timedelta(hours=30))  # outside the 24 h window
+    add_finished(4, 10, now - timedelta(hours=1), imported=True)  # imports never count
+    m = mgr(FakeAdapter())
+    assert m.claim() is None
+    with read_session() as s:
+        until = volume_guard.limited_until(s, get_settings(s), now)
+        assert volume_guard.usage(s, now, 24) == volume_guard.Usage(3, 30)
+        assert volume_guard.usage(s, now, 48) == volume_guard.Usage(8, 80)
+    assert abs(until - (now + timedelta(hours=4))) < timedelta(seconds=1)  # oldest one leaves the window
+    assert m.claim(now=until + timedelta(seconds=1)) == jid
+
+
+def test_gb_limit_and_zero_disables(mgr):
+    _, jid = seed()
+    set_setting("daily_video_limit", None)
+    set_setting("daily_gb_limit", 1)
+    now = datetime.now(UTC)
+    add_finished(1, 600_000_000, now - timedelta(hours=10))
+    add_finished(1, 500_000_000, now - timedelta(hours=5))
+    m = mgr(FakeAdapter())
+    assert m.claim() is None
+    with read_session() as s:
+        until = volume_guard.limited_until(s, get_settings(s), now)
+    assert abs(until - (now + timedelta(hours=14))) < timedelta(seconds=1)
+    set_setting("daily_gb_limit", None)
+    assert m.claim() == jid
+
+
+def test_volume_api_and_settings_zero_means_off(client, env):
+    h = login(client)
+    r = client.put("/api/settings", headers=h, json={"daily_video_limit": 0, "daily_gb_limit": 50})
+    assert r.status_code == 200, r.text
+    assert (r.json()["daily_video_limit"], r.json()["daily_gb_limit"]) == (None, 50)
+    add_finished(2, 2_000_000_000, datetime.now(UTC) - timedelta(hours=30))
+    v = client.get("/api/downloads/volume", headers=h).json()
+    assert (v["last_24h_videos"], v["last_48h_videos"], v["last_48h_bytes"]) == (0, 2, 4_000_000_000)
+    assert v["daily_video_limit"] is None and v["daily_gb_limit"] == 50 and v["limited_until"] is None

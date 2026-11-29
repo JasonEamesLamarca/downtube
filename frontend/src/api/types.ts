@@ -72,6 +72,7 @@ export interface Dashboard {
   current_speed_bps: number;
   downloads_paused_until?: string | null;
   bot_checks_in_a_row?: number;
+  downloads_limited_until?: string | null;
   storage: StorageInfo;
   quota: QuotaInfo;
   likes_mode: LikesMode;
@@ -227,6 +228,8 @@ export interface SettingsOut {
   mkv_fallback: boolean;
   max_concurrent_downloads: number;
   bandwidth_limit_kbps: number | null;
+  daily_video_limit: number | null; // per rolling 24 h; null = no limit
+  daily_gb_limit: number | null;
   download_window: string | null;
   min_free_gb: number;
   large_channel_threshold: number;
@@ -239,6 +242,16 @@ export interface SettingsOut {
 }
 
 export type SettingsUpdate = Partial<SettingsOut>;
+
+export interface DownloadVolume {
+  last_24h_videos: number;
+  last_24h_bytes: number;
+  last_48h_videos: number;
+  last_48h_bytes: number;
+  daily_video_limit: number | null;
+  daily_gb_limit: number | null;
+  limited_until: string | null;
+}
 
 export interface DirEntry { name: string; path: string; writable: boolean }
 export interface BrowseResult { path: string; parent: string | null; mounts: string[]; entries: DirEntry[] }

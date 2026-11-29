@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { server } from '../test/server';
 import { ME, renderPage } from '../test/utils';
-import { settings } from '../test/fixtures';
+import { settings, volume } from '../test/fixtures';
 import SettingsPage, { diffSettings } from './Settings';
 
 describe('diffSettings', () => {
@@ -13,6 +13,7 @@ describe('diffSettings', () => {
     expect(diffSettings({ ...settings, bandwidth_limit_kbps: 500 }, settings)).toEqual({ bandwidth_limit_kbps: 0 });
     expect(diffSettings({ ...settings, download_window: '01:00-02:00' }, { ...settings, download_window: null })).toEqual({ download_window: '' });
     expect(diffSettings(settings, { ...settings, archive_root: '/other' })).toEqual({});
+    expect(diffSettings(settings, { ...settings, daily_video_limit: null, daily_gb_limit: 200 })).toEqual({ daily_video_limit: 0, daily_gb_limit: 200 });
   });
 });
 
@@ -34,6 +35,21 @@ describe('SettingsPage', () => {
     await user.click(save);
     await waitFor(() => expect(body).toEqual({ max_concurrent_downloads: 4 }));
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+  });
+
+  it('shows recent download volume against the daily limit', async () => {
+    server.use(
+      http.get('/api/settings', () => HttpResponse.json(settings)),
+      http.get('/api/storage', () => HttpResponse.json({ root_path: '/archive', host_path_hint: null, total_bytes: 100, free_bytes: 50, archive_bytes: 10, min_free_bytes: 1, below_threshold: false, writable: true })),
+      http.get('/api/downloads/volume', () => HttpResponse.json({ ...volume, limited_until: new Date(Date.now() + 3 * 3600e3).toISOString() })),
+    );
+    renderPage(<SettingsPage />);
+    const box = await screen.findByRole('note', { name: 'Recent downloads' });
+    expect(box).toHaveTextContent('Last 24 hours: 120 video(s) of 498, 40.0 GB of 161 GB.');
+    expect(box).toHaveTextContent('Last 48 hours: 300 video(s), 95.5 GB.');
+    expect(box).toHaveTextContent(/The limit is reached: new downloads continue in 3 hours/);
+    expect(screen.getByLabelText(/Daily limit: videos per 24 hours/)).toHaveValue(498);
+    expect(screen.getByLabelText(/Daily limit: GB per 24 hours/)).toHaveValue(161);
   });
 
   it('shows 422 field errors', async () => {

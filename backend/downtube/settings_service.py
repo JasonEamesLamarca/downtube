@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from downtube.config import get_config
+from downtube.downloads import volume_guard
 from downtube.models import AuditEvent, Setting
 from downtube.schemas import RESOLUTION_CAPS, SettingsOut, SettingsUpdate
 
@@ -33,6 +34,8 @@ def defaults() -> dict[str, Any]:
         "max_concurrent_downloads": 2,
         "bandwidth_limit_kbps": None,
         "download_window": None,
+        "daily_video_limit": volume_guard.DEFAULT_VIDEO_LIMIT,
+        "daily_gb_limit": volume_guard.DEFAULT_GB_LIMIT,
         "min_free_gb": 100,
         "large_channel_threshold": 200,
         "write_thumbnails": True,
@@ -72,7 +75,7 @@ def _validate(key: str, value: Any) -> Any:
             return None
         if not _WINDOW_RE.match(value):
             raise SettingsError("download_window must look like HH:MM-HH:MM")
-    if key == "bandwidth_limit_kbps" and value == 0:
+    if key in ("bandwidth_limit_kbps", "daily_video_limit", "daily_gb_limit") and value == 0:
         return None
     if key == "timezone":
         try:
@@ -97,6 +100,8 @@ def update_settings(s: Session, upd: SettingsUpdate, user_id: int | None = None)
             "default_max_height",
             "download_window",
             "bandwidth_limit_kbps",
+            "daily_video_limit",
+            "daily_gb_limit",
         ):
             continue
         value = _validate(key, value)

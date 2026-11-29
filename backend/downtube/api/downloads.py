@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from downtube.api.views import PageParams, job_out, user_video_ids
 from downtube.auth.deps import current_user, request_db, require_acknowledged
 from downtube.db import read_session, write_session
-from downtube.downloads import bot_guard, jobs
+from downtube.downloads import bot_guard, jobs, volume_guard
 from downtube.main import ApiError
 from downtube.models import (
     AuditEvent,
@@ -23,7 +23,8 @@ from downtube.models import (
     VideoExclusion,
     VideoSource,
 )
-from downtube.schemas import BotCheckRetryOut, JobCounts, JobOut, ManualEnqueueRequest, Page
+from downtube.schemas import BotCheckRetryOut, DownloadVolume, JobCounts, JobOut, ManualEnqueueRequest, Page
+from downtube.settings_service import get_settings
 from downtube.sync import common
 from downtube.youtube.client import AuthRevoked, QuotaExceeded, YouTubeError, client_for_user
 from downtube.youtube.parse import video_from_api
@@ -115,6 +116,23 @@ def _action(job_id: int, user: User, fn) -> JobOut:  # type: ignore[no-untyped-d
         except jobs.JobStateError as e:
             raise ApiError(409, "invalid_state", str(e)) from e
         return job_out(job)
+
+
+@router.get("/downloads/volume", response_model=DownloadVolume)
+def download_volume(user: User = Depends(current_user), db: Session = Depends(request_db)) -> DownloadVolume:
+    """What this server fetched from YouTube in the last 24 and 48 hours, and the daily limit."""
+    now = datetime.now(UTC)
+    st = get_settings(db)
+    day, two_days = volume_guard.usage(db, now, 24), volume_guard.usage(db, now, 48)
+    return DownloadVolume(
+        last_24h_videos=day.videos,
+        last_24h_bytes=day.bytes,
+        last_48h_videos=two_days.videos,
+        last_48h_bytes=two_days.bytes,
+        daily_video_limit=st.daily_video_limit,
+        daily_gb_limit=st.daily_gb_limit,
+        limited_until=volume_guard.limited_until(db, st, now),
+    )
 
 
 @router.post("/downloads/bot-check/retry-now", response_model=BotCheckRetryOut)

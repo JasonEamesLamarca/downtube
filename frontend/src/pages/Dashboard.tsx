@@ -55,6 +55,15 @@ export default function DashboardPage() {
           <button className="btn shrink-0" onClick={() => botRetry.mutate()} disabled={botRetry.isPending}>Try again now</button>
         </p>
       )}
+      {d.downloads_limited_until && !d.downloads_paused_until && (
+        <p role="status" className="mb-4 flex items-start gap-2 rounded-sm border border-sky-300 p-3 text-sm text-sky-900 dark:border-sky-700 dark:text-sky-200">
+          <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
+          <span>
+            The daily download limit is reached, so new downloads wait to keep YouTube from asking this server to prove it is not a bot.
+            They continue {formatRelative(d.downloads_limited_until)}. You can change the limit in Settings → Downloads.
+          </span>
+        </p>
+      )}
       <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Archived videos" value={d.archived_videos} />
         <Stat label="Archive size" value={formatBytes(d.archive_bytes)} />
