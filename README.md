@@ -39,7 +39,8 @@ interrupted downloads have been verified live. Current release: see the [CHANGEL
 - **Upgrades.** When a video you already archived is liked or matches a higher-quality rule,
   DownTube fetches the better version and replaces the old file only after the new one is validated.
 - **Download queue.** Retries with backoff, pause/resume/cancel, a download window and
-  bandwidth limits, and a free-disk-space guard.
+  bandwidth limits, a daily download limit that keeps YouTube's bot check away, and a
+  free-disk-space guard.
 - **Media-server metadata.** Writes the title and full YouTube description to an `.nfo` file next to
   each video (Plex NFO agent, Jellyfin, Emby, Kodi) and stores them as tags inside new MP4 files
   (read by Plex in any library type). A Settings button adds `.nfo` files to videos archived earlier.

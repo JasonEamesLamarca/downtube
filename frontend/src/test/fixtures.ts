@@ -1,4 +1,4 @@
-import type { JobOut, SettingsOut, SetupStatus, SubscriptionOut } from '../api/types';
+import type { DownloadVolume, JobOut, SettingsOut, SetupStatus, SubscriptionOut } from '../api/types';
 
 export const sub = (over: Partial<SubscriptionOut> = {}): SubscriptionOut => ({
   channel_id: 'UC1', title: 'Channel One', description: 'About one', thumbnail_url: null,
@@ -18,7 +18,7 @@ export const job = (over: Partial<JobOut> = {}): JobOut => ({
 export const settings: SettingsOut = {
   archive_root: '/archive', likes_mode: 'future_only', likes_poll_minutes: 15, likes_full_reconcile_hours: 24, likes_max_height: null,
   subscriptions_refresh_hours: 24, channel_poll_minutes: 60, default_max_height: null, audio_preference: 'aac', prefer_hdr: false,
-  mkv_fallback: true, max_concurrent_downloads: 2, bandwidth_limit_kbps: null, download_window: null,
+  mkv_fallback: true, max_concurrent_downloads: 2, bandwidth_limit_kbps: null, daily_video_limit: 498, daily_gb_limit: 161, download_window: null,
   min_free_gb: 20, large_channel_threshold: 200, write_thumbnails: true, write_nfo: true, embed_metadata: true, keep_superseded_copies: true,
   quota_daily_budget: 8000, timezone: 'UTC',
 };
@@ -27,3 +27,8 @@ export const setupStatus = (over: Partial<SetupStatus> = {}): SetupStatus => ({
   needs_setup: true, google_configured: false, emails_configured: false, google_env_managed: false,
   emails_env_managed: false, redirect_uri: 'http://dt.local/api/auth/callback', base_url: 'http://dt.local', ...over,
 });
+
+export const volume: DownloadVolume = {
+  last_24h_videos: 120, last_24h_bytes: 40_000_000_000, last_48h_videos: 300, last_48h_bytes: 95_500_000_000,
+  daily_video_limit: 498, daily_gb_limit: 161, limited_until: null,
+};

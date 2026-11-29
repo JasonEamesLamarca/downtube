@@ -241,7 +241,8 @@ Finalization: copy/move from temp to `<final>.downtube-partial` in the target di
 | GET `/library/{video_id}/thumbnail` | jpeg if local thumbnail exists |
 | POST `/library/{video_id}/delete` | `DeleteVideoRequest` → `DeleteVideoResult`. Deletes the file, sidecars and kept superseded copies; adds a `video_exclusions` row (no sync re-queues it; `POST /downloads` lifts it); optionally `videos.rate=none` (50 units) first. 403 `manage_permission_required`, 409 `job_running` / `shared_video` |
 | POST `/library/sidecars?overwrite=` | → `SidecarResult`: writes missing `.nfo` files for the user's archive |
-| GET `/settings` / PUT `/settings` | → `SettingsOut` / `SettingsUpdate` → `SettingsOut` |
+| GET `/settings` / PUT `/settings` | → `SettingsOut` / `SettingsUpdate` → `SettingsOut` (`daily_video_limit`, `daily_gb_limit`: per rolling 24 h, default 498 / 161, `0` in an update = no limit) |
+| GET `/downloads/volume` | → `DownloadVolume`: videos and bytes fetched from YouTube in the last 24 h and 48 h (imports excluded), the daily limits and `limited_until` (set while a limit holds new downloads; also `Dashboard.downloads_limited_until`) |
 | GET `/storage` | → `StorageInfo` |
 | GET `/storage/browse?path=` | → `BrowseResult` |
 | POST `/storage/root` | `SetRootRequest` → `StorageInfo` (does NOT move existing archives) |

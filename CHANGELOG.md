@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-11-29
+
+### Added
+- **Daily download limit**, to stay below YouTube's bot check. New downloads wait once
+  `daily_video_limit` videos or `daily_gb_limit` GB were fetched from YouTube in the last 24 hours
+  (rolling window; running downloads finish; imports do not count). The defaults, 498 videos and
+  161 GB, are 3/4 of the lowest volume that triggered a bot check on a real deployment (664 videos
+  and 215 GB in 24 hours, after about 10 hours of nonstop downloading). Both can be changed or
+  switched off in Settings → Downloads.
+- Settings → Downloads shows the videos and data downloaded from YouTube in the last 24 and 48
+  hours (`GET /api/downloads/volume`), and the Dashboard says when the limit holds new downloads
+  (`Dashboard.downloads_limited_until`).
+
+### Changed
+- yt-dlp 2026.10.26 → 2026.11.23 (YouTube client changes: `web` removed from the default
+  clients, new `ios_producer` client).
+
 ## [0.6.2] - 2026-11-27
 
 ### Added

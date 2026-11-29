@@ -46,4 +46,10 @@ describe('DashboardPage bot-check banner', () => {
     expect(await screen.findByText('Archived videos')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Try again now' })).not.toBeInTheDocument();
   });
+
+  it('explains when the daily download limit holds new downloads', async () => {
+    server.use(http.get('/api/dashboard', () => HttpResponse.json(dashboard({ downloads_limited_until: new Date(Date.now() + 2 * 3600_000).toISOString() }))));
+    renderPage(<DashboardPage />);
+    expect(await screen.findByText(/daily download limit is reached/i)).toHaveTextContent(/continue in 2 hours/);
+  });
 });
