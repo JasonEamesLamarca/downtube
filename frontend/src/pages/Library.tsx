@@ -1,32 +1,50 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, LayoutGrid, List, Trash2 } from 'lucide-react';
+import { ExternalLink, LayoutGrid, List, Share2, Trash2 } from 'lucide-react';
 import { endpoints } from '../api/endpoints';
-import type { DeleteVideoResult, MediaFileOut } from '../api/types';
+import type { DeleteVideoResult, MediaFileOut, PurgeVideoResult } from '../api/types';
 import { useMe } from '../auth';
 import { ManagePermissionNote } from '../components/ManagePermission';
 import { Drawer, ErrorNote, Modal, PageHeader, Pagination, Spinner, Thumb, useDebounced } from '../components/ui';
 import { formatBytes, formatDate, formatDuration, heightLabel } from '../lib/format';
 
 export function DeleteVideoDialog({ item, onClose, onDone }: {
-  item: MediaFileOut; onClose: () => void; onDone: (r: DeleteVideoResult) => void;
+  item: MediaFileOut; onClose: () => void; onDone: (r: DeleteVideoResult | PurgeVideoResult) => void;
 }) {
   const me = useMe();
   const liked = item.sources.includes('like');
   const fromChannel = item.sources.includes('subscription');
   const [removeLike, setRemoveLike] = useState(liked && me.can_manage_youtube);
-  const del = useMutation({
-    mutationFn: () => endpoints.deleteVideo(item.video_id, { remove_like: liked && removeLike }),
+  const [permanent, setPermanent] = useState(false);
+  const del = useMutation<DeleteVideoResult | PurgeVideoResult>({
+    mutationFn: () => {
+      const body = { remove_like: liked && removeLike };
+      return permanent ? endpoints.purgeVideo(item.video_id, body) : endpoints.deleteVideo(item.video_id, body);
+    },
     onSuccess: onDone,
   });
   return (
     <Modal title="Delete from library?" onClose={onClose}
       footer={<>
         <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn btn-danger" disabled={del.isPending} onClick={() => del.mutate()}>Delete video</button>
+        <button className="btn btn-danger" disabled={del.isPending} onClick={() => del.mutate()}>{permanent ? 'Delete permanently' : 'Delete video'}</button>
       </>}>
       <p><strong>{item.title ?? item.video_id}</strong> will be deleted from disk, together with its thumbnail, description file and any kept older copy. This cannot be undone.</p>
-      <p>DownTube will not download it again{fromChannel ? ', even though its channel is archived' : ''}. You can still download it again later from the Downloads page.</p>
+      {me.role === 'admin' ? (
+        <fieldset className="space-y-2">
+          <legend className="sr-only">How to delete</legend>
+          <label className="flex items-start gap-2">
+            <input type="radio" name="del-mode" className="mt-1" checked={!permanent} onChange={() => setPermanent(false)} />
+            <span>Delete and keep a record: DownTube will not download it again{fromChannel ? ', even though its channel is archived' : ''}. You can still download it later from the Downloads page.</span>
+          </label>
+          <label className="flex items-start gap-2">
+            <input type="radio" name="del-mode" className="mt-1" checked={permanent} onChange={() => setPermanent(true)} />
+            <span>Delete permanently: also remove every record of it from the database, for all users (downloads, history, sharing). DownTube forgets it, so it is downloaded again if it is still liked or its channel is archived.</span>
+          </label>
+        </fieldset>
+      ) : (
+        <p>DownTube will not download it again{fromChannel ? ', even though its channel is archived' : ''}. You can still download it again later from the Downloads page.</p>
+      )}
       {liked && (
         <>
           <label className="flex items-start gap-2">
@@ -42,24 +60,54 @@ export function DeleteVideoDialog({ item, onClose, onDone }: {
   );
 }
 
+const ORIGIN_LABEL = { video: 'set for this video', channel: 'from its subscription', default: 'from the default setting' } as const;
+
+function SharingSelect({ item, onChange, disabled }: {
+  item: MediaFileOut; onChange: (shared: boolean | null) => void; disabled?: boolean;
+}) {
+  const value = item.shared_override === null ? 'inherit' : item.shared_override ? 'on' : 'off';
+  return (
+    <div>
+      <label className="block text-sm text-slate-500" htmlFor={`lib-share-${item.video_id}`}>Sharing</label>
+      <select id={`lib-share-${item.video_id}`} className="input" value={value} disabled={disabled}
+        onChange={(e) => onChange(e.target.value === 'inherit' ? null : e.target.value === 'on')}>
+        <option value="inherit">Follow subscription / default</option>
+        <option value="on">Shared</option>
+        <option value="off">Not shared</option>
+      </select>
+      <p className="mt-1 text-xs text-slate-500">{item.shared ? 'Shared' : 'Not shared'} ({ORIGIN_LABEL[item.shared_origin]}).</p>
+    </div>
+  );
+}
+
 export default function LibraryPage() {
   const [search, setSearch] = useState('');
   const [channel, setChannel] = useState('');
   const [sort, setSort] = useState('published');
   const [order, setOrder] = useState('desc');
+  const [sharedFilter, setSharedFilter] = useState('');
   const [view, setView] = useState<'grid' | 'list'>('grid');
   const [page, setPage] = useState(1);
-  const [sel, setSel] = useState<MediaFileOut | null>(null);
+  const [selected, setSel] = useState<MediaFileOut | null>(null);
   const [toDelete, setToDelete] = useState<MediaFileOut | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const qc = useQueryClient();
   const q = useDebounced(search);
   const list = useQuery({
-    queryKey: ['library', q, channel, sort, order, page],
-    queryFn: () => endpoints.library({ q, channel_id: channel, sort, order, page, page_size: 24 }),
+    queryKey: ['library', q, channel, sort, order, sharedFilter, page],
+    queryFn: () => endpoints.library({ q, channel_id: channel, sort, order, shared: sharedFilter || undefined, page, page_size: 24 }),
     placeholderData: (p) => p,
   });
   const channels = useQuery({ queryKey: ['library-channels'], queryFn: endpoints.libraryChannels, staleTime: 60_000 });
+  const share = useMutation({
+    mutationFn: ({ id, shared }: { id: string; shared: boolean | null }) => endpoints.setVideoSharing(id, { shared }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['library'] });
+      qc.invalidateQueries({ queryKey: ['shared'] });
+    },
+  });
+  // keep the open drawer in sync with the refreshed list (sharing changes)
+  const sel = selected ? list.data?.items.find((i) => i.video_id === selected.video_id) ?? selected : null;
 
   return (
     <div>
@@ -80,6 +128,10 @@ export default function LibraryPage() {
         <label className="sr-only" htmlFor="lib-sort">Sort by</label>
         <select id="lib-sort" className="input" value={sort} onChange={(e) => setSort(e.target.value)}>
           <option value="published">Release date</option><option value="downloaded">Date downloaded</option><option value="title">Title</option><option value="size">Size</option><option value="height">Resolution</option>
+        </select>
+        <label className="sr-only" htmlFor="lib-shared">Sharing</label>
+        <select id="lib-shared" className="input" value={sharedFilter} onChange={(e) => { setSharedFilter(e.target.value); setPage(1); }}>
+          <option value="">Shared and not shared</option><option value="true">Shared only</option><option value="false">Not shared only</option>
         </select>
         <label className="sr-only" htmlFor="lib-order">Order</label>
         <select id="lib-order" className="input" value={order} onChange={(e) => setOrder(e.target.value)}>
@@ -106,6 +158,10 @@ export default function LibraryPage() {
                 </div>
                 <div className={`flex gap-1 ${view === 'grid' ? 'mt-2' : 'shrink-0'}`}>
                   <a className="btn px-2" href={m.url} target="_blank" rel="noreferrer" aria-label={`Open ${m.title ?? m.video_id} on YouTube`}><ExternalLink size={14} /></a>
+                  <button className={`btn px-2 ${m.shared ? 'btn-primary' : ''}`} aria-pressed={m.shared} disabled={share.isPending}
+                    title={m.shared ? 'Shared — click to stop sharing' : 'Not shared — click to share'}
+                    aria-label={`${m.shared ? 'Stop sharing' : 'Share'} ${m.title ?? m.video_id}`}
+                    onClick={() => share.mutate({ id: m.video_id, shared: !m.shared })}><Share2 size={14} /></button>
                   <button className="btn px-2" onClick={() => setToDelete(m)} aria-label={`Delete ${m.title ?? m.video_id}`}><Trash2 size={14} /></button>
                 </div>
               </li>
@@ -130,6 +186,8 @@ export default function LibraryPage() {
             <div><dt className="text-slate-500">Size</dt><dd>{formatBytes(sel.size_bytes)}</dd></div>
             <div className="col-span-2"><dt className="text-slate-500">Path</dt><dd className="break-all">{sel.rel_path}</dd></div>
           </dl>
+          <div className="mt-3"><SharingSelect item={sel} disabled={share.isPending} onChange={(shared) => share.mutate({ id: sel.video_id, shared })} /></div>
+          <ErrorNote error={share.error} />
           <div className="mt-3 flex flex-wrap gap-2">
             <a className="btn" href={sel.url} target="_blank" rel="noreferrer">Open on YouTube</a>
             <button className="btn btn-danger" onClick={() => setToDelete(sel)}><Trash2 size={14} aria-hidden /> Delete…</button>
@@ -140,7 +198,7 @@ export default function LibraryPage() {
         <DeleteVideoDialog item={toDelete} onClose={() => setToDelete(null)} onDone={(r) => {
           setToDelete(null);
           setSel(null);
-          const parts = [`Deleted ${r.deleted_files.length} file${r.deleted_files.length === 1 ? '' : 's'}`];
+          const parts = [`${'records' in r ? 'Permanently deleted' : 'Deleted'} ${r.deleted_files.length} file${r.deleted_files.length === 1 ? '' : 's'}`];
           if (r.like_removed) parts.push('removed the like on YouTube');
           setNotice(`${parts.join(' and ')}. ${r.warnings.join(' ')}`.trim());
           qc.invalidateQueries({ queryKey: ['library'] });

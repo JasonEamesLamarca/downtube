@@ -17,6 +17,8 @@ export const endpoints = {
     api<T.SubscriptionOut>(`/subscriptions/${id}/rule`, { method: 'PATCH', body: p }),
   unsubscribe: (id: string) => api<T.SubscriptionOut>(`/subscriptions/${id}/unsubscribe`, { method: 'POST' }),
   deleteSubscription: (id: string) => api<T.SubscriptionDeleteResult>(`/subscriptions/${id}/delete`, { method: 'POST' }),
+  setSubscriptionSharing: (id: string, b: T.SharingUpdate) =>
+    api<T.SubscriptionOut>(`/subscriptions/${id}/sharing`, { method: 'PUT', body: b }),
   bulk: (b: T.BulkRuleRequest) => api<T.BulkResult>('/subscriptions/bulk', { method: 'POST', body: b }),
   likes: (q: Q) => api<T.Page<T.VideoOut>>('/likes', { query: q }),
   syncLikes: (full: boolean) => api<T.SyncRunOut>('/likes/sync', { method: 'POST', body: { full } }),
@@ -31,7 +33,19 @@ export const endpoints = {
   library: (q: Q) => api<T.Page<T.MediaFileOut>>('/library', { query: q }),
   deleteVideo: (id: string, b: T.DeleteVideoRequest) =>
     api<T.DeleteVideoResult>(`/library/${id}/delete`, { method: 'POST', body: b }),
+  purgeVideo: (id: string, b: T.DeleteVideoRequest) =>
+    api<T.PurgeVideoResult>(`/library/${id}/purge`, { method: 'POST', body: b }),
   libraryChannels: () => api<T.LibraryChannelOut[]>('/library/channels'),
+  setVideoSharing: (id: string, b: T.SharingUpdate) =>
+    api<T.SharingUpdate>(`/library/${id}/sharing`, { method: 'PUT', body: b }),
+  shared: (q: Q) => api<T.Page<T.SharedVideoOut>>('/shared', { query: q }),
+  sharedChannels: () => api<T.LibraryChannelOut[]>('/shared/channels'),
+  users: () => api<T.UserOut[]>('/users'),
+  usersSummary: () => api<T.UsersSummary>('/users/summary'),
+  setUserStatus: (id: number, status: 'active' | 'blocked') =>
+    api<T.UserOut>(`/users/${id}/status`, { method: 'PUT', body: { status } }),
+  deleteUser: (id: number) => api<void>(`/users/${id}`, { method: 'DELETE' }),
+  userActivity: (limit = 100) => api<T.ActivityOut[]>('/users/activity', { query: { limit } }),
   importFolder: () => api<T.ImportFolderOut>('/imports'),
   scanImports: () => api<T.ImportFolderOut>('/imports/scan', { method: 'POST' }),
   uploadImport: (jobId: number, file: File, onProgress?: (pct: number) => void, signal?: AbortSignal) =>

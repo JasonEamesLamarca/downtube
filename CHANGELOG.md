@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-06
+
+### Added
+- **Sharing.** Every archived video is shared or not. Its own choice (Library: share button on
+  each video, a *Sharing* select in the details, a shared/not-shared filter) wins over its
+  channel's (Subscriptions: *Sharing* select per channel), which wins over the new global setting
+  *Share videos by default* (Settings → Sharing, off). Videos that follow their channel change with
+  it; `PUT /api/library/{id}/sharing` and `PUT /api/subscriptions/{id}/sharing` take
+  `{"shared": true|false|null}` (null = inherit).
+- **Shared section** (`/shared`, `GET /api/shared`, `/api/shared/channels`,
+  `/api/shared/{id}/stream|thumbnail`): the Library's browse/search/sort/play, limited to shared
+  videos, without archive paths or delete.
+- **Viewers.** Any Google account not on the allowlist can sign in and gets only the Shared
+  section, as its home page. Setting *Who may sign in to the Shared section*
+  (`viewer_signup`): any Google account after an administrator approves it (default), any Google
+  account without approval, or nobody.
+- **Approval workflow.** A new sign-up sees a waiting screen (it opens the Shared section by itself
+  once approved). Administrators get a count badge on **Users** and a banner on every page
+  (`GET /api/users/summary`, polled every minute), and approve or reject requests at the top of
+  the Users page. Rejecting blocks the account; the activity log records who approved or rejected.
+- **Delete a video permanently** (administrators; Library → delete → *Delete permanently*,
+  `POST /api/library/{id}/purge`): removes the files and every database record of the video for
+  all users (download jobs, media rows, sources, exclusions, sharing). DownTube forgets it, so a
+  later sync downloads it again if it is still liked or its channel is archived.
+- **Delete an account permanently** (administrators, any account but their own,
+  `DELETE /api/users/{id}`): removes the account, its sessions and its sign-in history, so the
+  person has to register again (a viewer as a new approval request; a block is lifted). For a
+  member it also revokes the Google token and deletes their subscriptions, rules, likes and sync
+  data; archived files stay. Only the deletion entry remains in the log.
+  `GET /api/auth/me` now returns `role` (`admin` | `member` | `viewer`) and `status`.
+- **Users page** for administrators (`GET /api/users`, `PUT /api/users/{id}/status`,
+  `DELETE /api/users/{id}`, `GET /api/users/activity`): every account with role, first and last
+  sign-in, last activity, sign-in count and open sessions; approve, block (ends their sessions) or
+  delete accounts; log of sign-ins, refused sign-ins, sign-outs and user changes with IP address.
+
+### Changed
+- Sign-in asks Google only for `openid email profile`. Allowlisted accounts without a working
+  YouTube connection continue straight into the YouTube permission screen
+  (`/api/auth/login?youtube=true`); reconnecting uses that flow too. Viewers never grant YouTube
+  access and DownTube keeps no Google token for them.
+- An account removed from the allowlist becomes a viewer instead of being signed out (signed out
+  when viewer sign-up is off).
+- The first allowlisted account to sign in becomes administrator even if viewers signed in before.
+- Database migration `0003` (`videos.shared`, `channels.shared`, `users.status`,
+  `users.login_count`, `users.last_seen_at`, `oauth_states.purpose`).
+
 ## [0.6.3] - 2026-11-29
 
 ### Added

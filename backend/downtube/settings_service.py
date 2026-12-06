@@ -44,6 +44,8 @@ def defaults() -> dict[str, Any]:
         "keep_superseded_copies": True,
         "quota_daily_budget": 9000,
         "timezone": "UTC",
+        "share_by_default": False,  # videos/channels without their own sharing choice
+        "viewer_signup": "approval",  # approval | open | off (accounts not on the allowlist)
     }
 
 

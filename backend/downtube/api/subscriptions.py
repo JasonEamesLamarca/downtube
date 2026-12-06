@@ -4,7 +4,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import String, and_, cast, distinct, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from downtube import scheduler
 from downtube.api.rules import ConfirmationRequired, apply_rule_patch
@@ -33,10 +33,12 @@ from downtube.schemas import (
     ChannelRuleOut,
     ChannelRulePatch,
     Page,
+    SharingUpdate,
     SubscriptionDeleteResult,
     SubscriptionOut,
     SyncRunOut,
 )
+from downtube.sharing import share_default
 from downtube.sync import runner
 from downtube.sync.channels import estimate_channel
 
@@ -89,7 +91,11 @@ def _counts(db: Session, user_id: int, channel_ids: list[str]) -> dict[str, dict
 
 
 def _sub_out(sub: Subscription, ch: Channel, rule: ChannelRule | None, c: dict[str, int]) -> SubscriptionOut:
+    s = object_session(ch)
+    default = share_default(s) if s is not None else False
     return SubscriptionOut(
+        shared=ch.shared,
+        shared_effective=default if ch.shared is None else ch.shared,
         channel_id=ch.id,
         title=ch.title,
         description=ch.description,
@@ -178,6 +184,19 @@ def list_subscriptions(
         page=pp.page,
         page_size=pp.page_size,
     )
+
+
+@router.put("/subscriptions/{channel_id}/sharing", response_model=SubscriptionOut)
+def set_sharing(
+    channel_id: str, body: SharingUpdate, request: Request, user: User = Depends(current_user)
+) -> SubscriptionOut:
+    """Share this channel's videos by default (videos with their own choice keep it); null = global default."""
+    with write_session() as w:
+        sub, ch, rule = _get_sub(w, user, channel_id)
+        ch.shared = body.shared
+        audit(w, "subscription.sharing", user.id, {"channel_id": channel_id, "shared": body.shared}, client_ip(request))
+        w.flush()
+        return _sub_out(sub, ch, rule, _counts(w, user.id, [channel_id])[channel_id])
 
 
 @router.post("/subscriptions/sync", response_model=SyncRunOut, status_code=202)

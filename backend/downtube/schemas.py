@@ -23,6 +23,11 @@ JobStatusT = Literal["queued", "running", "paused", "completed", "failed", "canc
 JobStageT = Literal["pending", "probing", "downloading", "merging", "validating", "finalizing", "done"]
 SyncStatusT = Literal["idle", "running", "ok", "error", "quota_deferred"]
 SourceT = Literal["like", "subscription", "manual"]
+ViewerSignupT = Literal["open", "approval", "off"]
+RoleT = Literal["admin", "member", "viewer"]
+UserStatusT = Literal["active", "pending", "blocked"]
+# Where a video's effective sharing comes from: its own choice, its channel, or the global default.
+ShareOriginT = Literal["video", "channel", "default"]
 ArchiveStateT = Literal["not_archived", "queued", "downloading", "archived", "failed", "unsupported", "excluded"]
 
 
@@ -53,6 +58,9 @@ class Me(ApiModel):
     display_name: str | None
     picture_url: str | None
     is_admin: bool
+    # admin/member = on the allowlist (full app); viewer = anyone else (Shared section only)
+    role: RoleT = "member"
+    status: UserStatusT = "active"  # viewers only: pending until approved, blocked never signs in
     acknowledged_terms: bool
     account_status: Literal["active", "reauth_required", "disconnected"]
     youtube_channel_id: str | None
@@ -191,6 +199,8 @@ class SubscriptionOut(ApiModel):
     queued_count: int
     downloading_count: int
     failed_count: int
+    shared: bool | None = None  # the channel's own sharing choice (None = global default)
+    shared_effective: bool = False
 
 
 class SubscriptionDeleteResult(ApiModel):
@@ -261,11 +271,85 @@ class MediaFileOut(ApiModel):
     created_at: datetime  # when the file was archived
     published_at: datetime | None  # YouTube release date (None until known)
     sources: list[SourceT]
+    shared: bool = False  # effective: visible in the Shared section
+    shared_override: bool | None = None  # the video's own choice (None = inherit)
+    shared_origin: ShareOriginT = "default"
+
+
+class SharingUpdate(ApiModel):
+    """``shared``: true/false = explicit choice; null = inherit (channel, then the global default)."""
+
+    shared: bool | None
+
+
+class SharedVideoOut(ApiModel):
+    """A shared video as viewers see it (no archive paths, no per-user sources)."""
+
+    video_id: str
+    title: str | None
+    description: str | None
+    channel_id: str | None
+    channel_title: str | None
+    thumbnail_url: str | None  # /api/shared/{video_id}/thumbnail when local, else the API thumbnail
+    url: str
+    container: str
+    width: int
+    height: int
+    fps: float | None
+    vcodec: str | None
+    acodec: str | None
+    duration_s: float | None
+    size_bytes: int
+    is_hdr: bool
+    created_at: datetime
+    published_at: datetime | None
+
+
+class UserOut(ApiModel):
+    id: int
+    email: str
+    display_name: str | None
+    picture_url: str | None
+    role: RoleT
+    status: UserStatusT
+    created_at: datetime  # first sign-in
+    last_login_at: datetime | None
+    last_seen_at: datetime | None
+    login_count: int
+    active_sessions: int
+
+
+class UsersSummary(ApiModel):
+    pending: int  # viewers waiting for an administrator's approval
+
+
+class UserStatusUpdate(ApiModel):
+    status: Literal["active", "blocked"]  # approve / unblock = active
+
+
+class ActivityOut(ApiModel):
+    id: int
+    ts: datetime
+    action: str  # login | login.denied | logout | user.status | user.delete
+    user_id: int | None
+    email: str | None
+    display_name: str | None
+    role: RoleT | None
+    ip: str | None
+    note: str | None = None
 
 
 class DeleteVideoRequest(ApiModel):
     # Also remove the like on YouTube when the video is liked (needs the manage permission).
     remove_like: bool = True
+
+
+class PurgeVideoResult(ApiModel):
+    video_id: str
+    deleted_files: list[str]
+    like_removed: bool
+    records: dict[str, int]  # rows removed per table (jobs, media_files, sources, exclusions)
+    warnings: list[str] = []
 
 
 class DeleteVideoResult(ApiModel):
@@ -374,6 +458,8 @@ class SettingsOut(ApiModel):
     keep_superseded_copies: bool  # on upgrade: keep old file renamed *.superseded instead of deleting
     quota_daily_budget: int = Field(ge=100, le=1_000_000)
     timezone: str
+    share_by_default: bool = False  # videos and channels without their own choice are shared
+    viewer_signup: ViewerSignupT = "approval"  # who besides the allowlist may sign in to the Shared section
 
 
 class SettingsUpdate(ApiModel):
@@ -405,6 +491,8 @@ class SettingsUpdate(ApiModel):
     keep_superseded_copies: bool | None = None
     quota_daily_budget: int | None = Field(default=None, ge=100, le=1_000_000)
     timezone: str | None = None
+    share_by_default: bool | None = None
+    viewer_signup: ViewerSignupT | None = None
 
 
 class DirEntry(ApiModel):

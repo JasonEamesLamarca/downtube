@@ -162,7 +162,8 @@ def test_admin_google_settings_in_db_mode(setup_client):
         headers=admin,
         json={"allowed_emails": ["owner@example.com"], "admin_emails": ["owner@example.com"]},
     )
-    assert setup_client.get("/api/auth/me", headers=friend).status_code == 401
+    assert setup_client.get("/api/auth/me", headers=friend).json()["role"] == "viewer"  # demoted to viewer
+    assert setup_client.get("/api/library", headers=friend).status_code == 403
 
 
 def test_admin_google_env_managed_is_read_only(client):

@@ -209,8 +209,8 @@ Finalization: copy/move from temp to `<final>.downtube-partial` in the target di
 | Method & path | Body → Response |
 |---|---|
 | GET `/health` (no auth) | → `Health` |
-| GET `/auth/login?manage=` (no auth) | 302 to Google (state+PKCE+nonce); `manage=true` also asks for `youtube.force-ssl` |
-| GET `/auth/callback` (no auth) | 302 to `/` (or `/login?error=...`) |
+| GET `/auth/login?youtube=&manage=&hint=` (no auth) | 302 to Google (state+PKCE+nonce). Default: `openid email profile` only; `youtube=true` adds `youtube.readonly` (offline, consent); `manage=true` also asks for `youtube.force-ssl`; `hint` → `login_hint` |
+| GET `/auth/callback` (no auth) | 302 to `/` (or `/login?error=...`, e.g. `email_not_allowed`, `account_blocked`); an allowlisted account without a working YouTube grant is sent on to `/api/auth/login?youtube=true&hint=<email>` |
 | POST `/auth/logout` | → 204 |
 | GET `/auth/me` | → `Me` (401 if no session) |
 | POST `/auth/acknowledge` | → `Me` (records rights acknowledgement; required before any archiving) |
@@ -237,6 +237,17 @@ Finalization: copy/move from temp to `<final>.downtube-partial` in the target di
 | GET `/library?q=&channel_id=&sort=published|downloaded|title|size|height&order=&page=&page_size=` | → `Page[MediaFileOut]` (default `published` desc = release date; `date` = alias of `published`; unknown values last) |
 | POST `/library/release-dates` | → `ReleaseDateResult`: fills missing `Video.published_at` (videos.list, then the `date` tag in the archived file); also runs at startup + 300 s and daily 04:45 UTC |
 | GET `/library/channels` | → `list[LibraryChannelOut]` (`channel_id`, `title`, `count`): every channel with a current archive for the user, sorted by title |
+| POST `/library/{video_id}/purge` (admin) | `DeleteVideoRequest` (`remove_like` default false) → `PurgeVideoResult`: deletes all files and the `videos` row plus every `download_jobs`, `media_files`, `video_sources`, `video_exclusions` row of the video (all users). 404, 409 `job_running`, 403 `manage_permission_required` |
+| PUT `/library/{video_id}/sharing` | `SharingUpdate` (`{"shared": true|false|null}`) → `SharingUpdate`; 404 if the video is not in the user's library. `MediaFileOut` carries `shared`, `shared_override`, `shared_origin`; `GET /library?shared=true|false` filters |
+| PUT `/subscriptions/{channel_id}/sharing` | `SharingUpdate` → `SubscriptionOut` (`shared` = channel choice, `shared_effective`) |
+| GET `/shared?q=&channel_id=&sort=published|downloaded|title|duration&order=&page=&page_size=` (members + active viewers) | → `Page[SharedVideoOut]` (no paths, no sources) |
+| GET `/shared/channels` | → `list[LibraryChannelOut]` of shared videos |
+| GET `/shared/{video_id}/stream` · `/shared/{video_id}/thumbnail` | like the library ones, 404 unless the video is shared |
+| GET `/users` (admin) | → `list[UserOut]` (pending first) |
+| GET `/users/summary` (admin) | → `UsersSummary` (`pending`: sign-ups waiting for approval; the UI polls it every minute) |
+| PUT `/users/{id}/status` (admin) | `UserStatusUpdate` (`active`|`blocked`) → `UserOut`; viewers only (409 `member_account`, `cannot_change_self`); blocking deletes their sessions |
+| DELETE `/users/{id}` (admin) | → 204; any account but your own (409 `cannot_change_self`). Deletes the user row, sessions and the user's own audit events; members first go through `accounts.disconnect(revoke=True, delete_local_data=True)`. Logs one `user.delete` event (email, `member`, `google_token_revoked`) |
+| GET `/users/activity?limit=&user_id=` (admin) | → `list[ActivityOut]`: `login`, `login.denied`, `logout`, `user.status`, `user.delete` |
 | GET `/library/{video_id}/stream` | video bytes (HTTP Range), only the DB-recorded file |
 | GET `/library/{video_id}/thumbnail` | jpeg if local thumbnail exists |
 | POST `/library/{video_id}/delete` | `DeleteVideoRequest` → `DeleteVideoResult`. Deletes the file, sidecars and kept superseded copies; adds a `video_exclusions` row (no sync re-queues it; `POST /downloads` lifts it); optionally `videos.rate=none` (50 units) first. 403 `manage_permission_required`, 409 `job_running` / `shared_video` |
@@ -259,7 +270,21 @@ conflict/confirmation, 422 validation, 429 rate limit, 503 quota/unavailable, 50
 OpenAPI: `/api/docs` (Swagger) and `/api/openapi.json`.
 
 Every query is scoped to the session user (`user_id`), except global media (a MediaFile is
-visible to a user only if that user has a VideoSource for the video).
+visible to a user only if that user has a VideoSource for the video) and `/shared/*`.
+
+### 8a. Roles and sharing (v0.7)
+
+* **Roles** (derived, not stored): email on the allowlist → `member` (`admin` if also an
+  administrator); anyone else who signed in → `viewer`. `auth.deps.current_user` refuses viewers
+  (403 `viewer_only`), so every endpoint is members-only unless it depends on
+  `shared_viewer` (members + viewers with `status=active`; 403 `pending_approval`) or only on
+  `auth_context` (`/auth/me`, `/auth/logout`). A viewer is signed out (sessions deleted, 401) when
+  blocked or when `viewer_signup` is `off`.
+* **`viewer_signup`** setting: `approval` (default; new viewers `pending` until an admin sets
+  `active`, or `blocked` = rejected), `open` (new viewers active), `off` (no viewers). `users.status` only matters for viewers.
+* **Effective sharing** of a video = `COALESCE(videos.shared, channels.shared, share_by_default)`
+  (`downtube/sharing.py`); `NULL` at a level means inherit. Only videos with a current MediaFile
+  appear in `/shared`.
 
 ## 9. Configuration (environment)
 
@@ -292,15 +317,19 @@ secret Fernet-encrypted). While Google sign-in or the allowlist is not configure
 ## 10. OAuth
 
 Authorization Code + PKCE (S256) + `state` (hash stored, single use, 10 min TTL) + OIDC `nonce`.
-`access_type=offline`, `prompt=consent` on first connect, `include_granted_scopes=true`.
-Scopes: `openid email profile https://www.googleapis.com/auth/youtube.readonly`.
+`include_granted_scopes=true`. Two flows (`oauth_states.purpose`): `signin` asks for
+`openid email profile` only (viewers keep nothing but identity; no tokens stored) and `youtube`
+(`access_type=offline`, `prompt=consent`) adds `https://www.googleapis.com/auth/youtube.readonly`.
+A member signing in through `signin` without a YouTube grant in the response or a working stored
+refresh token is redirected into the `youtube` flow; in the `youtube` flow a missing YouTube scope
+is `missing_scope`.
 Optional (incremental authorization, `GET /api/auth/login?manage=true`, `prompt=consent`):
 `https://www.googleapis.com/auth/youtube.force-ssl`, used only by user-confirmed actions
 (`POST /subscriptions/{id}/unsubscribe`, `POST /library/{video_id}/delete` with `remove_like`).
 `Me.can_manage_youtube` reports whether it was granted; without it those calls return 403
 `manage_permission_required` before changing anything.
 ID token received directly from Google's token endpoint over TLS: validate `iss`, `aud`, `exp`,
-`nonce`, `email_verified`; email must be in the allowlist. Refresh on expiry; `invalid_grant` →
+`nonce`, `email_verified`; the allowlist decides member vs viewer (see §8a). Refresh on expiry; `invalid_grant` →
 account `reauth_required`, syncs paused, UI banner prompting reconnect.
 Redirect URI: `${DOWNTUBE_BASE_URL}/api/auth/callback`. Google rejects raw private IPs —
 use `http://localhost:8092` (SSH tunnel / on-host browser) or an HTTPS hostname under a real domain.

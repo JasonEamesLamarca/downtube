@@ -8,13 +8,14 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from downtube.api.views import PageParams, user_video_ids, video_states
 from downtube.api.youtube_write import call_youtube, ensure_manage_permission
 from downtube.auth.audit import audit
-from downtube.auth.deps import current_user, request_db
+from downtube.auth.deps import current_user, request_db, require_admin
 from downtube.auth.ratelimit import client_ip
 from downtube.db import read_session, write_session
 from downtube.downloads import jobs
@@ -40,9 +41,12 @@ from downtube.schemas import (
     LibraryChannelOut,
     MediaFileOut,
     Page,
+    PurgeVideoResult,
     ReleaseDateResult,
+    SharingUpdate,
     SidecarResult,
 )
+from downtube.sharing import effective, share_default, shared_expr
 from downtube.storage import paths
 from downtube.sync.release_dates import backfill_release_dates
 from downtube.youtube.client import YouTubeClient
@@ -105,15 +109,20 @@ def library(
     # "date" is the pre-0.5 name of "published" (release date), kept for compatibility.
     sort: Literal["published", "downloaded", "date", "title", "size", "height"] = "published",
     order: Literal["asc", "desc"] = "desc",
+    shared: bool | None = None,
     pp: PageParams = Depends(),
     user: User = Depends(current_user),
     db: Session = Depends(request_db),
 ) -> Page[MediaFileOut]:
+    default = share_default(db)
     base = (
-        select(MediaFile, Video)
+        select(MediaFile, Video, Channel.shared)
         .join(Video, Video.id == MediaFile.video_id)
+        .outerjoin(Channel, Channel.id == Video.channel_id)
         .where(MediaFile.is_current.is_(True), MediaFile.video_id.in_(user_video_ids(user.id)))
     )
+    if shared is not None:
+        base = base.where(shared_expr(default).is_(shared))
     if q:
         esc = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         base = base.where(
@@ -136,9 +145,10 @@ def library(
         .offset(pp.offset)
         .limit(pp.page_size)
     ).all()
-    states = video_states(db, user.id, [mf.video_id for mf, _ in rows])
+    states = video_states(db, user.id, [mf.video_id for mf, _, _ in rows])
     items = []
-    for mf, v in rows:
+    for mf, v, ch_shared in rows:
+        is_shared, origin = effective(v.shared, ch_shared, default)
         thumb = f"/api/library/{v.id}/thumbnail" if _thumb_path(mf) else v.thumbnail_url
         items.append(
             MediaFileOut(
@@ -164,9 +174,26 @@ def library(
                 created_at=mf.created_at,
                 published_at=v.published_at,
                 sources=states[v.id].sources,  # type: ignore[arg-type]
+                shared=is_shared,
+                shared_override=v.shared,
+                shared_origin=origin,
             )
         )
     return Page[MediaFileOut](items=items, total=total, page=pp.page, page_size=pp.page_size)
+
+
+@router.put("/library/{video_id}/sharing", response_model=SharingUpdate)
+def set_sharing(
+    video_id: str, body: SharingUpdate, request: Request, user: User = Depends(current_user)
+) -> SharingUpdate:
+    """Share or unshare one archived video; ``null`` returns it to its channel / the global default."""
+    with write_session() as w:
+        _current_for_user(w, user, video_id)
+        video = w.get(Video, video_id)
+        assert video is not None
+        video.shared = body.shared
+        audit(w, "library.sharing", user.id, {"video_id": video_id, "shared": body.shared}, client_ip(request))
+    return body
 
 
 @router.get("/library/{video_id}/stream")
@@ -213,6 +240,37 @@ def _rel(root: str, p: Path) -> str:
         return str(p.relative_to(paths.resolve_within_mounts(root)))
     except (ValueError, paths.StorageError):
         return p.name
+
+
+def _remove_files(rows: list[MediaFile], root: str | None) -> tuple[list[str], list[str]]:
+    """Delete every file on disk that belongs to these media rows. The current video itself must go
+    (500 ``storage_error`` otherwise); sidecars and old copies that fail only produce warnings."""
+    deleted: list[str] = []
+    warnings: list[str] = []
+    files: list[Path] = []
+    main: Path | None = None
+    for mf in rows:
+        if mf.is_current:
+            try:
+                main = media_path(mf)
+            except paths.StorageError:
+                main = None
+        for f in _files_of(mf):
+            if f not in files:
+                files.append(f)
+    for f in files:
+        try:
+            safe = paths.resolve_within_mounts(f)
+            if safe.is_file():
+                safe.unlink()
+                deleted.append(_rel(root, safe) if root else safe.name)
+        except paths.StorageError:
+            warnings.append(f"skipped a file outside the archive: {f.name}")
+        except OSError as e:
+            if f == main:  # the video itself must go, or nothing changes
+                raise ApiError(500, "storage_error", f"could not delete the file: {e.strerror or e}") from e
+            warnings.append(f"could not delete {f.name}: {e.strerror or e}")
+    return deleted, warnings
 
 
 @router.post("/library/{video_id}/delete", response_model=DeleteVideoResult)
@@ -262,33 +320,9 @@ def delete_video(
         call_youtube(user.id, lambda yt: yt.rate(video_id, "none"))
         like_removed = True
 
-    deleted: list[str] = []
-    warnings: list[str] = []
     with write_session() as w:
         rows = list(w.scalars(select(MediaFile).where(MediaFile.video_id == video_id)))
-        files: list[Path] = []
-        main: Path | None = None
-        for mf in rows:
-            if mf.is_current:
-                try:
-                    main = media_path(mf)
-                except paths.StorageError:
-                    main = None
-            for f in _files_of(mf):
-                if f not in files:
-                    files.append(f)
-        for f in files:
-            try:
-                safe = paths.resolve_within_mounts(f)
-                if safe.is_file():
-                    safe.unlink()
-                    deleted.append(_rel(root, safe))
-            except paths.StorageError:
-                warnings.append(f"skipped a file outside the archive: {f.name}")
-            except OSError as e:
-                if f == main:  # the video itself must go, or nothing changes
-                    raise ApiError(500, "storage_error", f"could not delete the file: {e.strerror or e}") from e
-                warnings.append(f"could not delete {f.name}: {e.strerror or e}")
+        deleted, warnings = _remove_files(rows, root)
         now = datetime.now(UTC)
         for mf in rows:
             if mf.is_current or (mf.superseded_action or "").startswith("kept:"):
@@ -328,6 +362,71 @@ def delete_video(
     )
     return DeleteVideoResult(
         video_id=video_id, deleted_files=deleted, like_removed=like_removed, excluded=True, warnings=warnings
+    )
+
+
+def _count(result: object) -> int:
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
+@router.post("/library/{video_id}/purge", response_model=PurgeVideoResult)
+def purge_video(
+    video_id: str,
+    request: Request,
+    body: DeleteVideoRequest | None = None,
+    user: User = Depends(require_admin),
+) -> PurgeVideoResult:
+    """Administrators: delete a video permanently — its files and every database record of it
+    (video, sources of all users, download jobs, media rows, exclusions).
+
+    Nothing remembers the video afterwards, so a later likes or channel sync may find it and
+    download it again; use the normal delete to keep it out of the archive."""
+    body = body or DeleteVideoRequest(remove_like=False)
+    with read_session() as s:
+        if s.get(Video, video_id) is None:
+            raise ApiError(404, "not_found", "video not found")
+        if s.scalar(
+            select(DownloadJob.id).where(DownloadJob.video_id == video_id, DownloadJob.status == JobStatus.running)
+        ):
+            raise ApiError(409, "job_running", "a download for this video is running; cancel it in Downloads first")
+        liked = (
+            s.scalar(
+                select(VideoSource.id).where(
+                    VideoSource.user_id == user.id,
+                    VideoSource.video_id == video_id,
+                    VideoSource.source == DiscoverySource.like,
+                    VideoSource.active.is_(True),
+                )
+            )
+            is not None
+        )
+    like_removed = False
+    if liked and body.remove_like:
+        ensure_manage_permission(user.id)  # fail before anything is deleted
+        call_youtube(user.id, lambda yt: yt.rate(video_id, "none"))
+        like_removed = True
+    with write_session() as w:
+        rows = list(w.scalars(select(MediaFile).where(MediaFile.video_id == video_id)))
+        deleted, warnings = _remove_files(rows, rows[0].root_path if rows else None)
+        counts = {
+            "jobs": _count(w.execute(sa_delete(DownloadJob).where(DownloadJob.video_id == video_id))),
+            "media_files": _count(w.execute(sa_delete(MediaFile).where(MediaFile.video_id == video_id))),
+            "sources": _count(w.execute(sa_delete(VideoSource).where(VideoSource.video_id == video_id))),
+            "exclusions": _count(w.execute(sa_delete(VideoExclusion).where(VideoExclusion.video_id == video_id))),
+        }
+        w.execute(sa_delete(Video).where(Video.id == video_id))
+        if liked and not body.remove_like:
+            warnings.append("the video is still liked on YouTube; the next likes sync will download it again")
+        audit(
+            w,
+            "library.purge",
+            user.id,
+            {"video_id": video_id, "files": len(deleted), "like_removed": like_removed, **counts},
+            client_ip(request),
+        )
+    log.info("admin %s purged %s (%d files, records %s)", user.id, video_id, len(deleted), counts)
+    return PurgeVideoResult(
+        video_id=video_id, deleted_files=deleted, like_removed=like_removed, warnings=warnings, records=counts
     )
 
 

@@ -5,7 +5,7 @@ export const sub = (over: Partial<SubscriptionOut> = {}): SubscriptionOut => ({
   url: 'https://www.youtube.com/channel/UC1', video_count: 120, subscribed: true,
   rule: { mode: 'off', paused: false, max_height: null, include_shorts: true, include_live: true, published_after: null, max_duration_s: null, activated_at: null, backfill_completed_at: null },
   sync_status: 'idle', last_sync_at: null, last_success_at: null, last_error: null,
-  archived_count: 3, queued_count: 1, downloading_count: 0, failed_count: 0, ...over,
+  archived_count: 3, queued_count: 1, downloading_count: 0, failed_count: 0, shared: null, shared_effective: false, ...over,
 });
 
 export const job = (over: Partial<JobOut> = {}): JobOut => ({
@@ -20,7 +20,7 @@ export const settings: SettingsOut = {
   subscriptions_refresh_hours: 24, channel_poll_minutes: 60, default_max_height: null, audio_preference: 'aac', prefer_hdr: false,
   mkv_fallback: true, max_concurrent_downloads: 2, bandwidth_limit_kbps: null, daily_video_limit: 498, daily_gb_limit: 161, download_window: null,
   min_free_gb: 20, large_channel_threshold: 200, write_thumbnails: true, write_nfo: true, embed_metadata: true, keep_superseded_copies: true,
-  quota_daily_budget: 8000, timezone: 'UTC',
+  quota_daily_budget: 8000, timezone: 'UTC', share_by_default: false, viewer_signup: 'open',
 };
 
 export const setupStatus = (over: Partial<SetupStatus> = {}): SetupStatus => ({

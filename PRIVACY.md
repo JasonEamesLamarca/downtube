@@ -32,7 +32,13 @@ When you sign in with Google, DownTube stores:
 | Liked-video IDs and first-seen times | Likes archiving | Plain text (API data) |
 | Video and channel metadata (titles, descriptions, publish dates, durations, availability) | Naming files, filters and the library | Plain text (API data) |
 | Your archive rules and settings | Archiving behaviour | Plain text |
-| Audit events (for example, settings changes) | Accountability on shared installs | Plain text |
+| Audit events (for example, settings changes, sign-ins with IP address) | Accountability on shared installs; the sign-in log on the Users page | Plain text |
+| Sign-in count, last sign-in and last activity time | The Users page (administrators) | Plain text |
+
+**Viewers** (accounts not on the allowlist, Shared section only) sign in with `openid`, `email`
+and `profile` only. DownTube keeps their Google account ID, email, name, picture URL, sign-in times
+and count, last activity and the sign-in log; it keeps no Google token for them and never accesses
+their YouTube account.
 
 Your YouTube watch history is not accessed. The app does not use the search API.
 
@@ -46,7 +52,7 @@ them on your own computer, inside yt-dlp, and only the resulting video file is s
 | `openid` | Sign-in identity |
 | `email` | Identify your account and check the allowlist |
 | `profile` | Display name and picture in the UI |
-| `https://www.googleapis.com/auth/youtube.readonly` | Read your subscriptions and liked videos. |
+| `https://www.googleapis.com/auth/youtube.readonly` | Members only: read your subscriptions and liked videos. Requested right after sign-in when your account is on the allowlist; never requested from viewers. |
 | `https://www.googleapis.com/auth/youtube.force-ssl` | **Optional, only if you grant it** (Settings → Account & connection). Lets DownTube unsubscribe you from a channel and remove a like when you ask it to. DownTube makes these changes only after you confirm them in the app, and never on its own. |
 
 Without the optional permission, DownTube only reads your YouTube account. You can withdraw it at
@@ -80,6 +86,14 @@ Use **Disconnect** in the app, or call `POST /api/auth/disconnect`. The request 
 
 Disconnecting never deletes archived media files. Your archive stays in your archive folder.
 
+### Account deletion by an administrator
+
+On the **Users** page an administrator can delete any other account permanently. This removes the
+account, its sessions and its own sign-in history (including IP addresses). For a member it also
+revokes the Google token and deletes their subscriptions, rules, likes and sync data, as above;
+archived files are never deleted. Only one log entry remains: that the administrator deleted the
+account, with its email address. To use DownTube again the person has to register anew.
+
 ### Revoke access from Google
 
 You can also revoke DownTube's access at any time from
@@ -89,7 +103,9 @@ account is marked as needing reconnection, and syncs pause until you sign in aga
 ### Delete archived files
 
 Delete a video from the **Library** page: DownTube removes the video file, its thumbnail, its
-`.nfo` file and any kept older copy, and records that you do not want the video again. Archived
+`.nfo` file and any kept older copy, and records that you do not want the video again.
+Administrators can instead **delete permanently**, which also removes every database record of
+the video for all users (it can then be downloaded again by a later sync). Archived
 media is also stored as ordinary files in your archive folder, so you can delete them with your
 file manager or media server too (DownTube may then download them again if a rule still wants them).
 

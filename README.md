@@ -45,7 +45,8 @@ interrupted downloads have been verified live. Current release: see the [CHANGEL
   each video (Plex NFO agent, Jellyfin, Emby, Kodi) and stores them as tags inside new MP4 files
   (read by Plex in any library type). A Settings button adds `.nfo` files to videos archived earlier.
 - **Library clean-up.** Delete a video from the Library: the files go, and DownTube never downloads it
-  again. For a liked video it can also remove the like on YouTube.
+  again. For a liked video it can also remove the like on YouTube. Administrators can also delete a
+  video **permanently**, removing every database record of it as well.
 - **Unsubscribe from the app.** Unsubscribing turns the channel's archiving off and keeps what is
   already archived. Removing likes and unsubscribing use an optional extra Google permission
   that you grant only if you want these actions; otherwise DownTube only reads your account.
@@ -58,6 +59,16 @@ interrupted downloads have been verified live. Current release: see the [CHANGEL
   you are signed in to YouTube, and you upload the file or copy it into the import folder
   (`<archive>/.import`). DownTube checks it (container, duration, video ID, resolution limit) and
   archives it like any other download. Every download also links to the video on YouTube.
+- **Shared section and viewers.** Mark videos as shared, per video in the Library, per channel on
+  the Subscriptions page (its videos follow unless you change them one by one), or for everything
+  with *Share videos by default*. Accounts on the allowlist are members and use the whole app.
+  Anyone else can sign in with Google (name and email only; no YouTube access is requested) as a
+  *viewer* and sees only the Shared section: browse, search and play shared videos. By default a
+  new viewer waits until an administrator approves the request (admins see a badge and a banner);
+  sign-up can also be open without approval, or off. Administrators see every account, its
+  sign-ins and last activity on the **Users** page, approve, reject or block viewers, and delete
+  any other account permanently (the person has to register again).
+  Nothing is shared until you share it.
 - **Quota-aware.** Tracks YouTube Data API usage against a daily budget.
 - **Web UI and REST API.** Browse subscriptions, likes, jobs and the library; OpenAPI docs at `/api/docs` (signed-in users only).
 
@@ -153,7 +164,10 @@ data and can be regenerated with the tools in [tools/](tools/docs-screenshots/RE
   age and membership gates, and login requirements. It never attempts to bypass them, and it never
   receives or stores YouTube cookies. For sign-in-only videos you can download a file yourself, with
   your own account, and import it; that download is yours and must follow the same rules.
-- DownTube does not redistribute content. Do not share the archive or make it available to others.
+- Sharing is off until you turn it on. When you share videos, everyone who can sign in to the
+  Shared section can watch them. Share only content you have the right to make available to those
+  people (for example your own uploads or openly licensed videos), and restrict viewer sign-up
+  (approval, or off) if your instance is reachable from the internet.
 - This notice is not legal advice.
 
 ## License

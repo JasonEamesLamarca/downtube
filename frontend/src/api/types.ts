@@ -11,6 +11,11 @@ export type Source = 'like' | 'subscription' | 'manual';
 export type ArchiveState =
   | 'not_archived' | 'queued' | 'downloading' | 'archived' | 'failed' | 'unsupported' | 'excluded';
 
+export type Role = 'admin' | 'member' | 'viewer';
+export type UserStatus = 'active' | 'pending' | 'blocked';
+export type ViewerSignup = 'open' | 'approval' | 'off';
+export type ShareOrigin = 'video' | 'channel' | 'default';
+
 export interface Page<T> { items: T[]; total: number; page: number; page_size: number }
 
 export interface ErrorBody { code: string; message: string; details?: unknown }
@@ -21,6 +26,10 @@ export interface Me {
   display_name: string | null;
   picture_url: string | null;
   is_admin: boolean;
+  /** admin/member = on the allowlist (whole app); viewer = anyone else (Shared section only). */
+  role: Role;
+  /** Viewers only: pending until an administrator approves. */
+  status: UserStatus;
   acknowledged_terms: boolean;
   account_status: 'active' | 'reauth_required' | 'disconnected';
   youtube_channel_id: string | null;
@@ -123,6 +132,9 @@ export interface SubscriptionOut {
   queued_count: number;
   downloading_count: number;
   failed_count: number;
+  /** The channel's own sharing choice; null = the global default. */
+  shared: boolean | null;
+  shared_effective: boolean;
 }
 
 export interface ChannelEstimate {
@@ -179,6 +191,60 @@ export interface MediaFileOut {
   created_at: string; // when the file was archived
   published_at: string | null; // YouTube release date
   sources: Source[];
+  shared: boolean; // effective: visible in the Shared section
+  shared_override: boolean | null; // the video's own choice; null = inherit
+  shared_origin: ShareOrigin;
+}
+
+export interface SharingUpdate { shared: boolean | null }
+
+export interface SharedVideoOut {
+  video_id: string;
+  title: string | null;
+  description: string | null;
+  channel_id: string | null;
+  channel_title: string | null;
+  thumbnail_url: string | null;
+  url: string;
+  container: string;
+  width: number;
+  height: number;
+  fps: number | null;
+  vcodec: string | null;
+  acodec: string | null;
+  duration_s: number | null;
+  size_bytes: number;
+  is_hdr: boolean;
+  created_at: string;
+  published_at: string | null;
+}
+
+export interface UserOut {
+  id: number;
+  email: string;
+  display_name: string | null;
+  picture_url: string | null;
+  role: Role;
+  status: UserStatus;
+  created_at: string;
+  last_login_at: string | null;
+  last_seen_at: string | null;
+  login_count: number;
+  active_sessions: number;
+}
+
+export interface UsersSummary { pending: number }
+
+export interface ActivityOut {
+  id: number;
+  ts: string;
+  action: string;
+  user_id: number | null;
+  email: string | null;
+  display_name: string | null;
+  role: Role | null;
+  ip: string | null;
+  note: string | null;
 }
 
 export interface LikesSyncRequest { full: boolean }
@@ -239,6 +305,8 @@ export interface SettingsOut {
   keep_superseded_copies: boolean;
   quota_daily_budget: number;
   timezone: string;
+  share_by_default: boolean;
+  viewer_signup: ViewerSignup;
 }
 
 export type SettingsUpdate = Partial<SettingsOut>;
@@ -304,6 +372,13 @@ export interface DeleteVideoResult {
   deleted_files: string[];
   like_removed: boolean;
   excluded: boolean;
+  warnings: string[];
+}
+export interface PurgeVideoResult {
+  video_id: string;
+  deleted_files: string[];
+  like_removed: boolean;
+  records: Record<string, number>; // rows removed per table
   warnings: string[];
 }
 export interface SidecarResult { written: number; skipped: number; failed: number }
