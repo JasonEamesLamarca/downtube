@@ -19,8 +19,8 @@ ACCESS = "ya29.plain-access-token-xyz"
 REFRESH = "1//plain-refresh-token-abcdefghijklmnop"
 
 
-def start_login(client):
-    r = client.get("/api/auth/login", follow_redirects=False)
+def start_login(client, **params):
+    r = client.get("/api/auth/login", params=params, follow_redirects=False)
     assert r.status_code == 302
     q = parse_qs(urlparse(r.headers["location"]).query)
     return r, {k: v[0] for k, v in q.items()}
@@ -54,14 +54,21 @@ def test_login_redirect_parameters(client):
     assert q["response_type"] == "code" and q["client_id"] == TEST_CLIENT_ID
     assert q["redirect_uri"] == "http://localhost:8092/api/auth/callback"
     assert q["code_challenge_method"] == "S256" and len(q["code_challenge"]) == 43
-    assert q["access_type"] == "offline" and q["include_granted_scopes"] == "true"
-    assert q["prompt"] == "consent"
-    assert "https://www.googleapis.com/auth/youtube.readonly" in q["scope"].split()
-    assert {"openid", "email", "profile"} <= set(q["scope"].split())
+    assert q["include_granted_scopes"] == "true"
+    # plain sign-in: no YouTube permission, no offline access, no forced consent
+    assert q["scope"].split() == ["openid", "email", "profile"]
+    assert "access_type" not in q and "prompt" not in q
     assert q["state"] and q["nonce"]
     with read_session() as s:  # only the hash of the state is stored; verifier is encrypted
         row = s.get(OAuthState, sha256_hex(q["state"]))
-        assert row is not None and q["state"] not in row.code_verifier_enc
+        assert row is not None and q["state"] not in row.code_verifier_enc and row.purpose == "signin"
+    # YouTube flow (members): read-only YouTube scope, offline, consent, optional account hint
+    _, q = start_login(client, youtube="true", hint="owner@example.com")
+    assert "https://www.googleapis.com/auth/youtube.readonly" in q["scope"].split()
+    assert {"openid", "email", "profile"} <= set(q["scope"].split())
+    assert q["access_type"] == "offline" and q["prompt"] == "consent" and q["login_hint"] == "owner@example.com"
+    with read_session() as s:
+        assert s.get(OAuthState, sha256_hex(q["state"])).purpose == "youtube"
 
 
 def test_callback_success_creates_admin_session_and_encrypts_tokens(client, google):
@@ -168,18 +175,130 @@ def test_unverified_email_and_bare_issuer_accepted(client, google):
     assert r.headers["location"] == "/"
 
 
-def test_email_not_on_allowlist_is_403(client, google):
+def viewer_token(nonce: str, **claims):
+    return httpx.Response(
+        200,
+        json={
+            "access_token": "ya29.viewer",
+            "expires_in": 3599,
+            "scope": "openid https://www.googleapis.com/auth/userinfo.email",
+            "id_token": make_id_token(nonce=nonce, sub="sub-stranger", email="stranger@example.com", **claims),
+        },
+    )
+
+
+def test_sign_up_waits_for_approval_by_default(client, google):
     _, q = start_login(client)
-    google.post(TOKEN_URL).mock(return_value=token_response(q["nonce"], email="stranger@example.com"))
+    google.post(TOKEN_URL).mock(return_value=viewer_token(q["nonce"]))
     r = client.get("/api/auth/callback", params={"code": "c", "state": q["state"]}, follow_redirects=False)
-    assert r.status_code == 302 and r.headers["location"] == "/login?error=email_not_allowed"
+    assert r.headers["location"] == "/"  # signed in, but only to the waiting screen
+    me = client.get("/api/auth/me").json()
+    assert me["role"] == "viewer" and me["status"] == "pending"
+    assert client.get("/api/shared").json()["error"]["code"] == "pending_approval"
+    with read_session() as s:
+        ev = s.scalar(select(AuditEvent).where(AuditEvent.action == "login"))
+        assert ev.detail["new_user"] is True and ev.detail["status"] == "pending"
+
+
+def test_account_not_on_allowlist_signs_in_as_viewer_without_tokens(client, google):
+    set_setting("viewer_signup", "open")
+    _, q = start_login(client)
+    google.post(TOKEN_URL).mock(return_value=viewer_token(q["nonce"], name="Stranger"))
+    r = client.get("/api/auth/callback", params={"code": "c", "state": q["state"]}, follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "/"
+    me = client.get("/api/auth/me").json()
+    assert me["role"] == "viewer" and me["status"] == "active" and me["is_admin"] is False
+    assert me["account_status"] == "disconnected"
+    assert client.get("/api/library").status_code == 403  # members only
+    assert client.get("/api/library").json()["error"]["code"] == "viewer_only"
+    assert client.get("/api/shared").status_code == 200
+    with read_session() as s:
+        u = s.scalar(select(User).where(User.email == "stranger@example.com"))
+        assert u.login_count == 1 and u.last_login_at is not None and not u.is_admin
+        assert s.scalar(select(GoogleAccount)) is None  # nothing of the viewer's Google account is kept
+
+
+def set_setting(key, value):
+    from downtube.models import Setting
+
+    with write_session() as s:
+        row = s.get(Setting, key)
+        if row is None:
+            s.add(Setting(key=key, value=value))
+        else:
+            row.value = value
+
+
+def test_viewer_signup_off_and_approval(client, google):
+    set_setting("viewer_signup", "off")
+    _, q = start_login(client)
+    google.post(TOKEN_URL).mock(return_value=viewer_token(q["nonce"]))
+    r = client.get("/api/auth/callback", params={"code": "c", "state": q["state"]}, follow_redirects=False)
+    assert r.headers["location"] == "/login?error=email_not_allowed"
     with read_session() as s:
         assert s.scalar(select(User)) is None
         assert s.scalar(select(AuditEvent).where(AuditEvent.action == "login.denied")) is not None
+    set_setting("viewer_signup", "approval")
+    _, q = start_login(client)
+    google.post(TOKEN_URL).mock(return_value=viewer_token(q["nonce"]))
+    r = client.get("/api/auth/callback", params={"code": "c", "state": q["state"]}, follow_redirects=False)
+    assert r.headers["location"] == "/"
+    assert client.get("/api/auth/me").json()["status"] == "pending"
+    r = client.get("/api/shared")
+    assert r.status_code == 403 and r.json()["error"]["code"] == "pending_approval"
+
+
+def test_blocked_viewer_cannot_sign_in(client, google):
+    from downtube.models import UserStatus
+
+    with write_session() as s:
+        s.add(User(google_sub="sub-stranger", email="stranger@example.com", status=UserStatus.blocked))
+    _, q = start_login(client)
+    google.post(TOKEN_URL).mock(return_value=viewer_token(q["nonce"]))
+    r = client.get("/api/auth/callback", params={"code": "c", "state": q["state"]}, follow_redirects=False)
+    assert r.headers["location"] == "/login?error=account_blocked"
+
+
+def test_member_sign_in_without_youtube_grant_continues_with_youtube_flow(client, google):
+    _, q = start_login(client)
+    google.post(TOKEN_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"access_token": "a", "scope": "openid email profile", "id_token": make_id_token(nonce=q["nonce"])},
+        )
+    )
+    r = client.get("/api/auth/callback", params={"code": "c", "state": q["state"]}, follow_redirects=False)
+    assert r.status_code == 302
+    assert r.headers["location"] == "/api/auth/login?youtube=true&hint=owner%40example.com"
+    assert "dt_session" not in r.headers.get("set-cookie", "")
+    with read_session() as s:
+        assert s.scalar(select(User)) is None  # nothing stored until the YouTube grant arrives
+
+
+def test_member_with_working_grant_signs_in_without_youtube_consent(client, google):
+    login(client, "owner@example.com")  # stored, active refresh token (sub "sub-owner@example.com")
+    with write_session() as s:
+        s.scalar(select(GoogleAccount)).scopes = "openid https://www.googleapis.com/auth/youtube.readonly"
+    _, q = start_login(client)
+    google.post(TOKEN_URL).mock(  # include_granted_scopes: the earlier YouTube grant comes back, no new refresh token
+        return_value=httpx.Response(
+            200,
+            json={
+                "access_token": "a2",
+                "scope": "openid email profile https://www.googleapis.com/auth/youtube.readonly",
+                "id_token": make_id_token(nonce=q["nonce"], sub="sub-owner@example.com"),
+            },
+        )
+    )
+    r = client.get("/api/auth/callback", params={"code": "c", "state": q["state"]}, follow_redirects=False)
+    assert r.headers["location"] == "/"
+    with read_session() as s:
+        acc = s.scalar(select(GoogleAccount))
+        assert decrypt(acc.access_token_enc) == "a2" and acc.status == AccountStatus.active
 
 
 def test_missing_youtube_scope_and_token_endpoint_failure(client, google):
-    _, q = start_login(client)
+    _, q = start_login(client, youtube="true")
     google.post(TOKEN_URL).mock(
         return_value=httpx.Response(
             200,
@@ -259,9 +378,16 @@ def test_removed_from_allowlist_revokes_session(client, monkeypatch):
     from downtube.config import get_config
 
     h = login(client, "second@example.com")
-    assert client.get("/api/auth/me", headers=h).status_code == 200
+    assert client.get("/api/auth/me", headers=h).json()["role"] != "viewer"
     monkeypatch.setenv("DOWNTUBE_ALLOWED_EMAILS", "owner@example.com")
     get_config.cache_clear()
+    # off the allowlist = a viewer (while viewer sign-up is open): Shared section only
+    assert client.get("/api/auth/me", headers=h).json()["role"] == "viewer"
+    assert client.get("/api/library", headers=h).status_code == 403
+    with write_session() as s:
+        from downtube.models import Setting
+
+        s.add(Setting(key="viewer_signup", value="off"))
     assert client.get("/api/auth/me", headers=h).status_code == 401
     with read_session() as s:
         assert s.scalar(select(WebSession).where(WebSession.user_id == h.user_id)) is None

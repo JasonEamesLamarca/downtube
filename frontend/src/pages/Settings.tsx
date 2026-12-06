@@ -243,7 +243,7 @@ export default function SettingsPage() {
         <Section title="Account & connection">
           <p className="text-sm">Signed in as <strong>{me.email}</strong> ({me.account_status.replace(/_/g, ' ')}).</p>
           <div className="flex flex-wrap gap-2">
-            {me.account_status !== 'active' && <a className="btn btn-primary" href="/api/auth/login">Connect Google account</a>}
+            {me.account_status !== 'active' && <a className="btn btn-primary" href="/api/auth/login?youtube=true">Connect Google account</a>}
             <button className="btn" onClick={async () => { await endpoints.logout(); qc.setQueryData(ME_KEY, null); }}>Sign out</button>
             <button className="btn btn-danger" onClick={() => setDisc(true)}>Disconnect Google account…</button>
           </div>
@@ -340,6 +340,18 @@ export default function SettingsPage() {
           {check('embed_metadata', 'Store the title, description and date inside new MP4 files', 'Plex reads these tags in any library type. The video and audio are copied, never re-encoded.')}
           <SidecarBackfill />
           <ReleaseDateBackfill />
+        </Section>
+
+        <Section title="Sharing">
+          {check('share_by_default', 'Share videos by default', 'Applies to every video and subscription without its own sharing choice. Choices made on the Subscriptions and Library pages take precedence.')}
+          <Field label="Who may sign in to the Shared section" htmlFor={`${uid}-viewer_signup`} error={errs.viewer_signup}
+            hint="Accounts on the allowlist always have full access. Everyone else signs in with Google (name and email only, no YouTube access) and only sees shared videos. New sign-ups wait for approval on the Users page; switching to “without approval” does not approve people already waiting.">
+            <select id={`${uid}-viewer_signup`} className="input block" value={form.viewer_signup} onChange={(e) => set('viewer_signup', e.target.value as SettingsOut['viewer_signup'])}>
+              <option value="approval">Any Google account, after an administrator approves it</option>
+              <option value="open">Any Google account, without approval</option>
+              <option value="off">Nobody (allowlist only)</option>
+            </select>
+          </Field>
         </Section>
 
         <Section title="API quota">

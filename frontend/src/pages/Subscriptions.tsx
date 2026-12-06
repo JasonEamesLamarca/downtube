@@ -134,6 +134,10 @@ export default function SubscriptionsPage() {
   });
   const refresh = () => qc.invalidateQueries({ queryKey: ['subscriptions'] });
 
+  const sharing = useMutation({
+    mutationFn: ({ id, shared }: { id: string; shared: boolean | null }) => endpoints.setSubscriptionSharing(id, { shared }),
+    onSuccess: refresh,
+  });
   const patch = useMutation({
     mutationFn: ({ channel, p }: { channel: SubscriptionOut; p: ChannelRulePatch }) => endpoints.patchRule(channel.channel_id, p),
     onSuccess: () => { setPending(null); setFiltersFor(null); refresh(); },
@@ -268,6 +272,14 @@ export default function SubscriptionsPage() {
                     <label className="flex items-center gap-1 text-sm">
                       <input type="checkbox" checked={c.rule.paused} onChange={(e) => patch.mutate({ channel: c, p: { paused: e.target.checked } })} /> Paused
                     </label>
+                    <label className="sr-only" htmlFor={`share-${c.channel_id}`}>Sharing for {c.title}</label>
+                    <select id={`share-${c.channel_id}`} className="input" value={c.shared === null ? 'default' : c.shared ? 'on' : 'off'}
+                      title="Videos of this channel without their own sharing choice follow this"
+                      onChange={(e) => sharing.mutate({ id: c.channel_id, shared: e.target.value === 'default' ? null : e.target.value === 'on' })}>
+                      <option value="default">{c.shared === null ? `Sharing: default (${c.shared_effective ? 'shared' : 'not shared'})` : 'Sharing: default'}</option>
+                      <option value="on">Shared</option>
+                      <option value="off">Not shared</option>
+                    </select>
                     <button className="btn" onClick={() => setFiltersFor(c)} aria-label={`Filters for ${c.title}`}>Filters</button>
                     <button className="btn" disabled={syncOne.isPending} onClick={() => syncOne.mutate(c.channel_id)} aria-label={`Sync ${c.title} now`}>Sync now</button>
                     {c.subscribed

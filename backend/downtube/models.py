@@ -71,6 +71,14 @@ class LikesMode(enum.StrEnum):
     all = "all"  # archive historical likes too
 
 
+class UserStatus(enum.StrEnum):
+    """Applies to viewers (accounts not on the allowlist); allowlisted accounts are always active."""
+
+    active = "active"
+    pending = "pending"  # signed up while viewer sign-up needs approval
+    blocked = "blocked"  # sessions revoked; sign-in refused
+
+
 class SyncStatus(enum.StrEnum):
     idle = "idle"
     running = "running"
@@ -131,6 +139,11 @@ class User(Base):
     acknowledged_terms_at: Mapped[datetime | None]  # rights/responsibility acknowledgement
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     last_login_at: Mapped[datetime | None]
+    last_seen_at: Mapped[datetime | None]  # last authenticated request (throttled to 5 min)
+    login_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    status: Mapped[UserStatus] = mapped_column(
+        Enum(UserStatus, native_enum=False), default=UserStatus.active, server_default="active"
+    )
 
     accounts: Mapped[list[GoogleAccount]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
@@ -179,6 +192,8 @@ class OAuthState(Base):
     state_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     code_verifier_enc: Mapped[str] = mapped_column(Text)
     nonce: Mapped[str] = mapped_column(String(64))
+    # "signin" (openid/email/profile only) or "youtube" (adds the YouTube scopes).
+    purpose: Mapped[str] = mapped_column(String(16), default="youtube", server_default="youtube")
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     expires_at: Mapped[datetime]
 
@@ -202,6 +217,8 @@ class Channel(Base):
     # changed automatically, so a channel rename cannot split or duplicate the archive.
     folder_name: Mapped[str | None] = mapped_column(String(255), unique=True)
     metadata_fetched_at: Mapped[datetime | None]
+    # Sharing default for this channel's videos: None = follow the global "share_by_default".
+    shared: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class Subscription(Base):
@@ -267,6 +284,8 @@ class Video(Base):
     thumbnail_url: Mapped[str | None] = mapped_column(String(1000))
     metadata_fetched_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # Per-video sharing: None = inherit (channel, then global default); True/False = explicit.
+    shared: Mapped[bool | None] = mapped_column(Boolean)
 
     sources: Mapped[list[VideoSource]] = relationship(back_populates="video", cascade="all, delete-orphan")
     media_files: Mapped[list[MediaFile]] = relationship(back_populates="video")

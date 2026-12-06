@@ -16,8 +16,8 @@ const {
 
 const REPO = path.resolve(__dirname, "..", "..");
 const IMG = (p) => path.join(REPO, "docs", "images", p);
-const VERSION = "0.6.0";
-const DATE = "November 2026";
+const VERSION = "0.7.0";
+const DATE = "December 2026";
 
 const FONT = "Calibri";
 const MONO = "Courier New";
@@ -203,7 +203,7 @@ BUL([
 H2("What it does, in one picture");
 IMAGE("diagrams/pipeline.png", "From a like or a new upload to a validated MP4 file in the archive.");
 H2("Status");
-P(`Version ${VERSION} is in production use on a Synology NAS behind the DSM reverse proxy with a Let's Encrypt certificate. Real Google sign-in (OAuth with PKCE) and the YouTube Data API have been verified live: sign-in and allowlist refusal, subscription sync (234 channels for 10 quota units), likes baseline, archiving of hundreds of subscription videos, and resuming interrupted downloads across an upgrade. Version 0.3.0 added deleting videos from the library, unsubscribing from channels, and description files for media servers. Version 0.4.0 lets you archive age-restricted and other sign-in-only videos by downloading them yourself and importing the file. Version 0.6.0 picks the most compatible codec, so videos at 1080p and below are archived as H.264 and play on every device, including iPhone.`);
+P(`Version ${VERSION} is in production use on a Synology NAS behind the DSM reverse proxy with a Let's Encrypt certificate. Real Google sign-in (OAuth with PKCE) and the YouTube Data API have been verified live: sign-in and allowlist refusal, subscription sync (234 channels for 10 quota units), likes baseline, archiving of hundreds of subscription videos, and resuming interrupted downloads across an upgrade. Version 0.3.0 added deleting videos from the library, unsubscribing from channels, and description files for media servers. Version 0.4.0 lets you archive age-restricted and other sign-in-only videos by downloading them yourself and importing the file. Version 0.6.0 picks the most compatible codec, so videos at 1080p and below are archived as H.264 and play on every device, including iPhone. Version 0.7.0 adds sharing: a Shared section that other people can open after signing in with Google and being approved, a Users page for administrators, and permanent deletion of videos and accounts.`);
 
 // ---- 2. How it works
 H1("2. How it works");
@@ -245,7 +245,7 @@ P("Each Google Cloud project gets 10,000 quota units a day; DownTube budgets 9,0
 H2("Security model");
 BUL([
   "**Sign-in:** Google OAuth 2.0 authorisation code flow with PKCE, state and nonce. The YouTube scope is `youtube.readonly`. The optional `youtube.force-ssl` permission (unsubscribe, remove a like) is requested only when you grant it in Settings, and is used only for actions you confirm.",
-  "**Allowlist:** only the Google accounts you list can sign in; the list is re-checked on every request and by the scheduler. Removing an account ends its sessions and stops its syncs.",
+  "**Allowlist and roles:** the Google accounts you list are _members_ and use the whole app; the list is re-checked on every request and by the scheduler. Anyone else who signs in is a _viewer_: by default they wait for an administrator's approval and then see only the Shared section. Viewers sign in with name and email only; no YouTube access is requested and no Google token is kept. Viewer sign-up can also be open without approval, or off. Removing a member from the allowlist makes them a viewer (or signs them out when viewer sign-up is off).",
   "**Secrets at rest:** OAuth tokens and the client secret are Fernet-encrypted in the database; the setup code is stored only as a SHA-256 hash.",
   "**Web hardening:** HttpOnly session cookies, CSRF token header for every change, strict Content-Security-Policy, HSTS over HTTPS, API documentation only for signed-in users, rate-limited setup page.",
   "**Container hardening:** runs as a fixed non-root user, read-only root filesystem, all Linux capabilities dropped, `no-new-privileges`, its own bridge network, memory limit, bounded logs.",
@@ -286,8 +286,31 @@ IMAGE("screenshots/library.png", "Library: archived files with resolution, codec
 P("Files are stored as `<Channel>/YYYY-MM-DD - Title [VIDEOID].mp4`, with a thumbnail (`.jpg`) and an `.nfo` file next to each video. The `.nfo` holds the title, the full YouTube description, the date, the runtime and the channel, in the format Plex's NFO agent, Jellyfin, Emby and Kodi read. New MP4 files also carry the title, description and date as embedded tags (copied in, never re-encoded).");
 P("The trash button deletes a video: the file, its thumbnail, its `.nfo` and any kept older copy are removed, and DownTube will not download that video again, whether it came from a like or from a channel. For a liked video you can also remove the like on YouTube. To get a deleted video back, archive it again by URL on the Downloads page.");
 IMAGE("screenshots/library-delete.png", "Deleting a liked video. Removing the like on YouTube needs the optional permission.");
+P("Administrators can choose **Delete permanently** in the same dialog. The files go as well, and so does every record of the video in the database, for all users: download history, sharing choice, the record that keeps it from being downloaded again. DownTube then knows nothing about the video, so if it is still liked or its channel is archived, the next sync downloads it again. Use the normal delete to keep a video out of the archive.");
+H3("Sharing");
+P("Every archived video is either shared or not. The **share button** on each video in the Library (and the Sharing choice in its details) sets it for that video. The **Sharing** choice on each channel on the Subscriptions page sets it for all of that channel's videos that have no choice of their own. **Share videos by default** in Settings → Sharing covers everything else; it is off, so nothing is shared until you share it. A video that follows its channel changes when the channel does; set the video on its own to keep it shared or unshared regardless. The Library can filter on shared or not shared.");
+TABLE(
+  ["Video's own choice", "Channel's choice", "Result"],
+  [
+    ["Shared / Not shared", "anything", "the video's choice"],
+    ["Follow (default)", "Shared / Not shared", "the channel's choice"],
+    ["Follow (default)", "Default", "Share videos by default (off unless you turn it on)"],
+  ],
+  [3000, 3000, 3026],
+);
+H2("Shared");
+P("The **Shared** page works like the Library (grid or list, search, channel filter, sort, built-in player), but shows only shared videos and nothing about where files are stored. Members find it in the menu. For viewers it is the home page and the only page they can open.");
+H2("Users (administrators)");
+P("Anyone who is not on the allowlist can sign in with Google to ask for access to the Shared section. With the default setting they see a waiting screen until an administrator decides; the screen opens the Shared section by itself once they are approved. Administrators see a badge on **Users** and a banner on every page while requests are waiting.");
+BUL([
+  "**Approve** gives access to the Shared section. **Reject** blocks the account: it cannot sign in or ask again until you unblock it.",
+  "**Block** and **Unblock** work for viewers at any time; blocking signs them out at once.",
+  "**Delete** removes an account permanently, with its sign-in history, for anyone except yourself. The person has to register again to come back (a viewer as a new request; a blocked viewer is no longer blocked). For a member it also revokes DownTube's Google access and deletes their subscriptions, rules, likes and sync history; archived files stay. A member whose email is still on the allowlist can sign in again and start over.",
+  "The table shows each account's role, first and last sign-in, last activity, number of sign-ins and open sessions. **Sign-in activity** lists sign-ins, refused sign-ins, sign-outs, approvals, rejections and deletions with the IP address.",
+]);
+NOTE("Only share what you have the right to make available to the people who can sign in. If your instance is reachable from the internet, keep viewer sign-up on approval (the default) or off.", "warn");
 H2("Settings");
-P("Settings group the archive folder, likes monitoring, quality and formats, download limits (concurrency, bandwidth, time window), disk safety, media server files (thumbnail, `.nfo`, embedded tags, and a button that writes `.nfo` files for videos archived earlier), the API quota budget, Google sign-in and access (administrators only) and the log viewer. **Account & connection** shows whether the optional permission to manage your YouTube account is granted, with a button to grant it.");
+P("Settings group the archive folder, likes monitoring, quality and formats, download limits (concurrency, bandwidth, time window), disk safety, media server files (thumbnail, `.nfo`, embedded tags, and a button that writes `.nfo` files for videos archived earlier), the API quota budget, sharing (share by default, who may sign in to the Shared section), Google sign-in and access (administrators only) and the log viewer. **Account & connection** shows whether the optional permission to manage your YouTube account is granted, with a button to grant it.");
 IMAGE("screenshots/settings.png", "Settings (full page).", 600, 900);
 H2("Dark theme and phones");
 IMAGE("screenshots/subscriptions-dark.png", "Dark theme.");
@@ -297,7 +320,7 @@ IMAGE("screenshots/dashboard-mobile.png", "Dashboard on a phone.", 260, 560);
 H1("4. Deployment guide (Synology DSM 7)");
 P("This chapter takes you from nothing to a working, publicly reachable DownTube at `https://downtube.example.com` on a Synology NAS. Replace the example names with your own. The same steps work on any Linux host with Docker: skip the DSM-specific parts and use your own reverse proxy (Caddy, nginx, Traefik).");
 IMAGE("diagrams/network.png", "The network path: public DNS, port forwards, DSM reverse proxy and the container bound to localhost.");
-NOTE("Publishing DownTube on the internet exposes its sign-in page. Only Google accounts on your allowlist can get past it, but if you do not need access from outside, keep it on your LAN or a VPN such as Tailscale and skip steps 4.3 to 4.5.", "warn");
+NOTE("Publishing DownTube on the internet exposes its sign-in page. Accounts on your allowlist get the whole app; anyone else only reaches the Shared section after an administrator approves them (or never, with viewer sign-up off). If you do not need access from outside, keep it on your LAN or a VPN such as Tailscale and skip steps 4.3 to 4.5.", "warn");
 
 H2("4.1 Before you start");
 TABLE(
