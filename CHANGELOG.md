@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after three "no downloadable format" failures in a row.
 - When only some browser cookies can be decrypted, the advice is to sign in again or use the sign-in
   window, not to change the keyring. Stop messages quote the yt-dlp line that caused them.
+- The sign-in window's background check only opens a blank page, never YouTube (opening the session
+  in a headless browser right after sign-in is the likely cause of a session being revoked in
+  testing), and "signed in" now requires the first-party session cookies (`SID`/`__Secure-1PSID` and
+  `SAPISID`/`__Secure-1PAPISID`): a revoked session that kept only the third-party ones was reported
+  as signed in. `--signin` no longer needs the DownTube address or token.
 - yt-dlp's warnings for failed videos go into the log; videos not tried are listed after Ctrl-C; the
   log is written even if the console is gone; yt-dlp older than 30 days (was 60) is flagged.
 

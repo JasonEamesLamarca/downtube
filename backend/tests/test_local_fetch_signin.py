@@ -202,9 +202,34 @@ def cookie(name, domain=".youtube.com", value="v", **kw):
     return {"name": name, "domain": domain, "value": value, "path": "/", "secure": True, "expires": 2000000000.5, **kw}
 
 
-def test_signed_in_needs_a_youtube_login_cookie():
-    assert not script.signed_in([cookie("YSC"), cookie("SAPISID", domain=".google.com")])
-    assert script.signed_in([cookie("YSC"), cookie("__Secure-3PAPISID")])
+# The cookie names left in the real sign-in profile after Google revoked the session (2026-12-08).
+REVOKED = [
+    ("PREF", ".youtube.com"),
+    ("VISITOR_PRIVACY_METADATA", ".youtube.com"),
+    ("__Secure-1PSIDTS", ".youtube.com"),
+    ("__Secure-3PAPISID", ".youtube.com"),
+    ("__Secure-3PSID", ".youtube.com"),
+    ("__Secure-3PSIDCC", ".youtube.com"),
+    ("__Secure-3PSIDTS", ".youtube.com"),
+    ("__Secure-YEC", ".youtube.com"),
+    ("__Secure-ENID", ".google.com"),
+    ("ACCOUNT_CHOOSER", "accounts.google.com"),
+    ("__Host-GAPS", "accounts.google.com"),
+]
+
+
+def test_a_revoked_session_is_not_signed_in():
+    left = [cookie(n, domain=d) for n, d in REVOKED]
+    assert not script.signed_in(left)
+    assert script.missing_login_cookies(left) == ["SID or __Secure-1PSID", "SAPISID or __Secure-1PAPISID"]
+
+
+def test_signed_in_needs_first_party_session_cookies_on_youtube():
+    google_only = [cookie("YSC"), cookie("SAPISID", domain=".google.com"), cookie("SID", domain=".google.com")]
+    assert not script.signed_in(google_only)
+    assert not script.signed_in([cookie("SAPISID")])  # half a session
+    assert script.signed_in([cookie("__Secure-1PSID"), cookie("SAPISID")])
+    assert script.signed_in([cookie("SID"), cookie("__Secure-1PAPISID")])
 
 
 def test_cookies_txt_keeps_only_youtube_and_google_and_is_private(tmp_path):
@@ -248,9 +273,11 @@ def test_cookie_source_file_then_browser_then_signin_window(tmp_path, monkeypatc
     # a sign-in window exists: used unless --browser is given
     (profile / "Default").mkdir(parents=True)
     monkeypatch.setattr(script, "find_chromium", lambda override=None: "chromium")
-    monkeypatch.setattr(script, "read_profile_cookies", lambda exe, prof: [cookie("SAPISID"), cookie("YSC")])
+    monkeypatch.setattr(
+        script, "read_profile_cookies", lambda exe, prof: [cookie("SAPISID"), cookie("SID"), cookie("YSC")]
+    )
     o = opts()
-    assert "sign-in window (2" in script.choose_cookies(o, profile, run)
+    assert "sign-in window (3" in script.choose_cookies(o, profile, run)
     assert o.cookie_source == "signin" and o.cookie_args == ["--cookies", str(run)] and run.exists()
     o = opts("--browser", "chromium")
     assert script.choose_cookies(o, profile, run) == "browser chromium"
@@ -258,7 +285,7 @@ def test_cookie_source_file_then_browser_then_signin_window(tmp_path, monkeypatc
     monkeypatch.setattr(script, "read_profile_cookies", lambda exe, prof: [cookie("YSC")])
     with pytest.raises(script.Fatal) as e:
         script.choose_cookies(opts(), profile, run)
-    assert e.value.code == "signin_expired" and "--signin" in e.value.hint
+    assert e.value.code == "signin_expired" and "--signin" in e.value.hint and "missing: SID" in e.value.message
 
 
 def test_ytdlp_command_uses_the_chosen_cookie_source(tmp_path):
@@ -301,7 +328,7 @@ def fake_clock(monkeypatch, elapsed):
 def test_signin_success(tmp_path, monkeypatch):
     launched = []
     monkeypatch.setattr(script.subprocess, "Popen", lambda args, **kw: launched.append(args) or FakeProc())
-    monkeypatch.setattr(script, "read_profile_cookies", lambda exe, prof: [cookie("SAPISID")])
+    monkeypatch.setattr(script, "read_profile_cookies", lambda exe, prof: [cookie("SAPISID"), cookie("__Secure-1PSID")])
     fake_clock(monkeypatch, 60)
     script.run_signin("chromium", tmp_path / "p", script.Log(None))
     args = launched[0]
@@ -451,12 +478,12 @@ def test_real_chromium_profile_cookies_survive_a_relaunch(tmp_path):
         stderr=script.subprocess.DEVNULL,
     )
     dt = script.DevTools(script._wait_devtools(profile, proc, 30))
-    marker = {"name": "SAPISID", "value": "test", "domain": ".youtube.com", "path": "/", "secure": True}
-    dt.call("Storage.setCookies", {"cookies": [{**marker, "expires": 4000000000}]})
+    base = {"value": "test", "domain": ".youtube.com", "path": "/", "secure": True, "expires": 4000000000}
+    dt.call("Storage.setCookies", {"cookies": [{**base, "name": "SAPISID"}, {**base, "name": "SID"}]})
     dt.call("Browser.close")
     dt.close()
     proc.wait(15)
-    got = script.read_profile_cookies(exe, profile, url="about:blank")
+    got = script.read_profile_cookies(exe, profile)  # default: about:blank, never YouTube
     assert script.signed_in(got)
     assert any(c["name"] == "SAPISID" and c["value"] == "test" for c in got)
 
@@ -469,3 +496,27 @@ def test_log_file_is_written_even_when_the_console_is_gone(tmp_path, monkeypatch
     log = script.Log(tmp_path / "l.txt")
     log("STOPPED: something")
     assert "STOPPED: something" in (tmp_path / "l.txt").read_text()
+
+
+def test_background_read_never_opens_youtube(tmp_path, monkeypatch):
+    (tmp_path / "p" / "Default").mkdir(parents=True)
+    launched = []
+
+    def popen(args, **kw):
+        launched.append(args)
+        raise script.Fatal("stop", "stop")
+
+    monkeypatch.setattr(script.subprocess, "Popen", popen)
+    with pytest.raises(script.Fatal):
+        script.read_profile_cookies("chromium", tmp_path / "p")
+    assert launched[0][-1] == "about:blank" and not any("youtube" in a for a in launched[0])
+
+
+def test_signin_needs_no_server_or_token(tmp_path, monkeypatch):
+    monkeypatch.delenv("DOWNTUBE_SERVER", raising=False)
+    monkeypatch.delenv("DOWNTUBE_TOKEN", raising=False)
+    called = []
+    monkeypatch.setattr(script, "find_chromium", lambda override=None: "chromium")
+    monkeypatch.setattr(script, "run_signin", lambda exe, prof, log: called.append(prof))
+    assert script.main(["--signin", "--dir", str(tmp_path)]) == 0
+    assert called == [tmp_path.resolve() / "signin-profile"]

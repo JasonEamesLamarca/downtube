@@ -49,7 +49,7 @@ KEYRING = "auto"
 JS_RUNTIME = "deno"
 # ----------------------------------------------------------------------------------------------
 
-SCRIPT_VERSION = 2
+SCRIPT_VERSION = 3
 BROWSERS = ("chrome", "chromium", "firefox", "edge", "brave", "opera", "vivaldi", "safari")
 KEYRINGS = ("auto", "gnomekeyring", "kwallet6", "kwallet5", "basictext")
 JS_RUNTIMES = ("deno", "node", "bun")
@@ -449,8 +449,10 @@ SIGNIN_EXPIRED_HINT = (
 SIGNIN_TIMEOUT_S = 15 * 60
 LAUNCH_TIMEOUT_S = 30
 COOKIE_DOMAINS = ("youtube.com", "google.com")
-# yt-dlp treats a YouTube session as signed in when one of these is present for youtube.com.
-LOGIN_COOKIES = ("SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID")
+# A live Google session on youtube.com has first-party session cookies. After Google revokes a session
+# only the third-party (__Secure-3P...) ones may be left, which yt-dlp cannot sign in with, so one
+# cookie from EACH group is required.
+LOGIN_COOKIE_GROUPS = (("SID", "__Secure-1PSID"), ("SAPISID", "__Secure-1PAPISID"))
 
 
 def chromium_candidates() -> list[str]:
@@ -652,8 +654,13 @@ def _stop(proc: subprocess.Popen[Any]) -> None:
             proc.kill()
 
 
-def read_profile_cookies(exe: str, profile: Path, url: str = "https://www.youtube.com/") -> list[dict[str, Any]]:
-    """Start the profile in the background, load ``url`` (refreshes rotating cookies), return its cookies."""
+def read_profile_cookies(exe: str, profile: Path, url: str = "about:blank") -> list[dict[str, Any]]:
+    """Start the profile in the background on a blank page and return its cookies.
+
+    Never open YouTube here: YouTube rotates account cookies on open YouTube pages, and opening the
+    session in a headless browser right after signing in is the likely reason a real session was
+    revoked in testing (2026-12-08).
+    """
     if not (profile / "Default").is_dir():
         raise Fatal(
             "signin_missing", "the DownTube sign-in window has not been set up", "Run this script with --signin first."
@@ -670,7 +677,6 @@ def read_profile_cookies(exe: str, profile: Path, url: str = "https://www.youtub
     try:
         dt = DevTools(_wait_devtools(profile, proc, LAUNCH_TIMEOUT_S))
         try:
-            time.sleep(3)  # let the page load so YouTube can refresh its session cookies
             cookies: list[dict[str, Any]] = dt.call("Storage.getCookies").get("cookies", [])
             try:
                 dt.call("Browser.close")
@@ -691,11 +697,14 @@ def _ours(domain: str) -> bool:
     return any(d == x or d.endswith("." + x) for x in COOKIE_DOMAINS)
 
 
+def missing_login_cookies(cookies: list[dict[str, Any]]) -> list[str]:
+    """Which first-party YouTube session cookies are missing ("A or B" per group); empty when signed in."""
+    names = {c.get("name") for c in cookies if "youtube.com" in str(c.get("domain", "")).lower()}
+    return [" or ".join(group) for group in LOGIN_COOKIE_GROUPS if not names.intersection(group)]
+
+
 def signed_in(cookies: list[dict[str, Any]]) -> bool:
-    return any(
-        c.get("name") in LOGIN_COOKIES and _ours(str(c.get("domain", ""))) and "youtube" in str(c.get("domain"))
-        for c in cookies
-    )
+    return not missing_login_cookies(cookies)
 
 
 def write_cookies_txt(cookies: list[dict[str, Any]], path: Path) -> int:
@@ -749,10 +758,11 @@ def run_signin(exe: str, profile: Path, log: Log, timeout: float = SIGNIN_TIMEOU
             "the browser closed at once (a DownTube sign-in window may already be open)",
             "Finish in the window that is already open and close it, then run --signin again.",
         )
-    if not signed_in(read_profile_cookies(exe, profile)):
+    missing = missing_login_cookies(read_profile_cookies(exe, profile))
+    if missing:
         raise Fatal(
             "signin_not_done",
-            "the sign-in window is not signed in to YouTube",
+            f"the sign-in window is not signed in to YouTube (missing: {', '.join(missing)})",
             "Run --signin again and sign in on youtube.com (top right) before closing the window.",
         )
     log("Signed in. Run the script without --signin to fetch the videos.")
@@ -1136,6 +1146,8 @@ def main(argv: list[str] | None = None, api: Api | None = None) -> int:
         except (AttributeError, ValueError):
             pass
     opts = parse_args(argv)
+    if opts.signin:
+        return signin_main(opts)
     server = os.environ.get("DOWNTUBE_SERVER") or SERVER
     token = os.environ.get("DOWNTUBE_TOKEN") or TOKEN
     if api is None:
@@ -1143,7 +1155,7 @@ def main(argv: list[str] | None = None, api: Api | None = None) -> int:
             print("This copy has no DownTube address or token. Download the script from DownTube's Downloads page.")
             return 2
         api = Api(server, token)
-    folder = (opts.dir or Path(__file__).resolve().parent / "downtube-fetch").resolve()
+    folder = work_folder(opts)
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError as e:
@@ -1152,13 +1164,6 @@ def main(argv: list[str] | None = None, api: Api | None = None) -> int:
     log = Log(folder / "downtube-fetch.log")
     log.file(f"---- run started (script v{SCRIPT_VERSION}, Python {sys.version.split()[0]}, {sys.platform})")
     profile = folder / SIGNIN_DIR
-    if opts.signin:
-        try:
-            run_signin(find_chromium(opts.browser_path), profile, log)
-            return 0
-        except Fatal as e:
-            log(f"STOPPED: {e.message}" + (f"\n→ {e.hint}" if e.hint else ""))
-            return 2
     res = new_results()
     fatal: Fatal | None = None
     run_cookies = folder / ".cookies-this-run.txt"
@@ -1204,6 +1209,28 @@ def main(argv: list[str] | None = None, api: Api | None = None) -> int:
     return summary(res, log, fatal, folder)
 
 
+def work_folder(opts: argparse.Namespace) -> Path:
+    return (opts.dir or Path(__file__).resolve().parent / "downtube-fetch").resolve()
+
+
+def signin_main(opts: argparse.Namespace) -> int:
+    """--signin: needs no DownTube address or token."""
+    folder = work_folder(opts)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(f"Cannot create the working folder {folder}: {e}")
+        return 2
+    log = Log(folder / "downtube-fetch.log")
+    log.file(f"---- sign-in (script v{SCRIPT_VERSION}, Python {sys.version.split()[0]}, {sys.platform})")
+    try:
+        run_signin(find_chromium(opts.browser_path), folder / SIGNIN_DIR, log)
+        return 0
+    except Fatal as e:
+        log(f"STOPPED: {e.message}" + (f"\n→ {e.hint}" if e.hint else ""))
+        return 2
+
+
 def choose_cookies(opts: argparse.Namespace, profile: Path, run_cookies: Path) -> str:
     """Pick the cookie source (file > explicit --browser > sign-in window > default browser) and set it up."""
     if opts.cookies:
@@ -1213,9 +1240,12 @@ def choose_cookies(opts: argparse.Namespace, profile: Path, run_cookies: Path) -
         return f"file {opts.cookies}"
     if opts.browser is None and (profile / "Default").is_dir():
         cookies = read_profile_cookies(find_chromium(opts.browser_path), profile)
-        if not signed_in(cookies):
+        missing = missing_login_cookies(cookies)
+        if missing:
             raise Fatal(
-                "signin_expired", "the DownTube sign-in window is no longer signed in to YouTube", SIGNIN_EXPIRED_HINT
+                "signin_expired",
+                f"the DownTube sign-in window is no longer signed in to YouTube (missing: {', '.join(missing)})",
+                SIGNIN_EXPIRED_HINT,
             )
         n = write_cookies_txt(cookies, run_cookies)
         opts.cookie_source, opts.cookie_args = "signin", ["--cookies", str(run_cookies)]
