@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-08
+
+### Added
+- **Sign-in window for the download-with-my-account script.** `downtube-fetch.py --signin` opens
+  Chrome/Chromium/Edge/Brave with a separate profile; sign in to YouTube once and close it. Each run then
+  reads that profile's cookies from the browser itself (DevTools protocol, local only) into a temporary
+  cookies.txt, so no keyring or cookie decryption is needed. Also `--cookies FILE` and `--browser-path`.
+
+### Fixed
+- The script now stops at once, with the install command, when yt-dlp cannot solve YouTube's
+  JavaScript challenge (it used to report "Requested format is not available" for every video), and
+  after three "no downloadable format" failures in a row.
+- When only some browser cookies can be decrypted, the advice is to sign in again or use the sign-in
+  window, not to change the keyring. Stop messages quote the yt-dlp line that caused them.
+- The sign-in window's background check only opens a blank page, never YouTube (opening the session
+  in a headless browser right after sign-in is the likely cause of a session being revoked in
+  testing), and "signed in" now requires the first-party session cookies (`SID`/`__Secure-1PSID` and
+  `SAPISID`/`__Secure-1PAPISID`): a revoked session that kept only the third-party ones was reported
+  as signed in. `--signin` no longer needs the DownTube address or token.
+- When yt-dlp's challenge solver crashes under a runtime (seen with Node), the advice is to install
+  Deno and update yt-dlp. Upload progress no longer prints 100 % twice.
+- yt-dlp's warnings for failed videos go into the log; videos not tried are listed after Ctrl-C; the
+  log is written even if the console is gone; yt-dlp older than 30 days (was 60) is flagged.
+- The page's instructions recommend Deno over Node.js and keeping yt-dlp up to date.
+
 ## [0.8.0] - 2026-12-08
 
 ### Added

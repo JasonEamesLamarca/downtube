@@ -48,6 +48,11 @@ The batch script (**Download selected with my account**) works the same way: coo
 yt-dlp on your computer and never sent. DownTube stores only the SHA-256 of the script's key, the
 selected download IDs, its expiry and the per-video results the script reports (outcome, error code
 and yt-dlp's error message).
+With the script's sign-in window (`--signin`), your YouTube sign-in lives in a separate browser profile
+in the script's working folder on your computer. On Linux and macOS that profile's cookies are only
+weakly protected (so the script can read them), so anyone who can read that folder can use the
+sign-in; delete the folder to remove it. The cookies are copied to a temporary file for yt-dlp during a
+run and deleted afterwards; they are never sent to DownTube.
 
 ### OAuth scopes requested
 
