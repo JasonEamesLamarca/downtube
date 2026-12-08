@@ -237,6 +237,14 @@ def classify(stderr: str) -> tuple[str, str, str, str]:
     full = stderr.lower().replace("’", "'")
     errors = [ln for ln in full.splitlines() if ln.lstrip().startswith("error")]
     text = "\n".join(errors) if errors else full
+    crash = re.search(r'error solving n challenge request using "(\w+)" provider', full)
+    if crash:
+        hint = (
+            f"yt-dlp's JavaScript challenge solver crashed under {crash[1]}. Install Deno, yt-dlp's default "
+            "runtime (https://deno.com), and update yt-dlp (yt-dlp -U, or pip install -U \"yt-dlp[default]\"); "
+            "then run this again. Both fixed this in testing."
+        )
+        return "js_challenge", "fatal", hint, _evidence(stderr, "error solving n challenge")
     for pat in JS_CHALLENGE_PATTERNS:
         if pat in full:
             return "js_challenge", "fatal", JS_CHALLENGE_HINT, _evidence(stderr, pat)
@@ -426,7 +434,7 @@ class _Progress:
         chunk: bytes = self.fh.read(n)
         self.sent += len(chunk)
         pct = int(self.sent * 100 / self.size) if self.size else 100
-        if pct // 10 != self.shown // 10 or pct == 100:
+        if pct != self.shown and (pct // 10 != self.shown // 10 or pct == 100):
             self.shown = pct
             print(f"\r    uploading… {pct:3d}%", end="" if pct < 100 else "\n", flush=True)
         return chunk

@@ -520,3 +520,35 @@ def test_signin_needs_no_server_or_token(tmp_path, monkeypatch):
     monkeypatch.setattr(script, "run_signin", lambda exe, prof, log: called.append(prof))
     assert script.main(["--signin", "--dir", str(tmp_path)]) == 0
     assert called == [tmp_path.resolve() / "signin-profile"]
+
+
+# Real output from the laptop run with Node (2026-12-08), trimmed.
+NODE_CRASH = "\n".join(
+    [
+        "[youtube] [jsc:node] Solving JS challenges using node",
+        'WARNING: [youtube] [jsc] Error solving n challenge request using "node" provider: Error running node '
+        "process (returncode: 1): <anonymous_script>:4254",
+        "TypeError: a.addOnDisposeCallback is not a function",
+        "WARNING: [youtube] t9doq0Xi6wI: n challenge solving failed: Some formats may be missing.",
+        "WARNING: Only images are available for download. use --list-formats to see them",
+        "ERROR: [youtube] t9doq0Xi6wI: Requested format is not available.",
+    ]
+)
+
+
+def test_solver_crash_advises_deno_and_update():
+    code, kind, hint, evidence = script.classify(NODE_CRASH)
+    assert (code, kind) == ("js_challenge", "fatal")
+    assert "crashed under node" in hint and "Deno" in hint and "yt-dlp -U" in hint
+    assert 'using "node" provider' in evidence
+
+
+def test_upload_progress_prints_100_once(capsys):
+    import io
+
+    data = io.BytesIO(b"x" * 1000)
+    p = script._Progress(data, 1000)
+    while p.read(300):
+        pass
+    p.read(300)  # extra reads at the end, as http.client does
+    assert capsys.readouterr().out.count("100%") == 1

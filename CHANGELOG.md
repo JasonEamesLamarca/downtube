@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   testing), and "signed in" now requires the first-party session cookies (`SID`/`__Secure-1PSID` and
   `SAPISID`/`__Secure-1PAPISID`): a revoked session that kept only the third-party ones was reported
   as signed in. `--signin` no longer needs the DownTube address or token.
+- When yt-dlp's challenge solver crashes under a runtime (seen with Node), the advice is to install
+  Deno and update yt-dlp. Upload progress no longer prints 100 % twice.
 - yt-dlp's warnings for failed videos go into the log; videos not tried are listed after Ctrl-C; the
   log is written even if the console is gone; yt-dlp older than 30 days (was 60) is flagged.
 
