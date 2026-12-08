@@ -66,7 +66,7 @@ export function LocalFetchDialog({ jobs, onClose, onCreated }: { jobs: JobOut[];
       {!made && (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor="lf-browser" className="text-sm">Browser signed in to YouTube</label>
+            <label htmlFor="lf-browser" className="text-sm">Browser signed in to YouTube (if you do not use the sign-in window)</label>
             <select id="lf-browser" className="input" value={opts.browser} onChange={(e) => setOpt({ browser: e.target.value as Browser })}>
               {BROWSERS.map((b) => <option key={b} value={b}>{b}</option>)}
             </select>
@@ -119,10 +119,17 @@ function RunInstructions({ filename }: { filename: string }) {
     <ol className="list-decimal space-y-2 pl-5 text-sm">
       <li>
         Install, once: <strong>Python 3.9+</strong>, <a className="underline" href="https://github.com/yt-dlp/yt-dlp#installation" target="_blank" rel="noopener noreferrer">yt-dlp</a>{' '}
-        (<code>python3 -m pip install -U "yt-dlp[default]"</code>), <a className="underline" href="https://ffmpeg.org/download.html" target="_blank" rel="noopener noreferrer">ffmpeg</a>{' '}
+        <strong>with its challenge solver</strong> (<code>python3 -m pip install -U "yt-dlp[default]"</code>; Windows: <code>py -m pip install -U "yt-dlp[default]"</code>),{' '}
+        <a className="underline" href="https://ffmpeg.org/download.html" target="_blank" rel="noopener noreferrer">ffmpeg</a>{' '}
         and <a className="underline" href="https://deno.com" target="_blank" rel="noopener noreferrer">Deno</a> (or Node.js). The script checks for them and says what is missing.
       </li>
-      <li>Close the browser you chose (so its cookie store is not locked), after checking the videos play there.</li>
+      <li>
+        <strong>Recommended:</strong> sign in once in the DownTube sign-in window (needs Chrome, Chromium, Edge or Brave):{' '}
+        <code>py {filename} --signin</code> (macOS / Linux: <code>python3 {filename} --signin</code>). Sign in to YouTube there,
+        check that an age-restricted video plays, and close the window. The script then uses that window's sign-in
+        instead of reading your everyday browser's cookies, which often fails (keyrings, locked or undecryptable cookies).
+        Without it, the script reads the browser chosen above; close that browser first.
+      </li>
       <li>
         Open a terminal in the folder with the script and run:
         <ul className="mt-1 space-y-1">

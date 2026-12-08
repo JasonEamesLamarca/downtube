@@ -49,7 +49,7 @@ KEYRING = "auto"
 JS_RUNTIME = "deno"
 # ----------------------------------------------------------------------------------------------
 
-SCRIPT_VERSION = 1
+SCRIPT_VERSION = 2
 BROWSERS = ("chrome", "chromium", "firefox", "edge", "brave", "opera", "vivaldi", "safari")
 KEYRINGS = ("auto", "gnomekeyring", "kwallet6", "kwallet5", "basictext")
 JS_RUNTIMES = ("deno", "node", "bun")
@@ -207,32 +207,71 @@ _RULES: list[tuple[str, str, tuple[str, ...], str]] = [
 ]
 
 
-def classify(stderr: str) -> tuple[str, str, str]:
-    """Return (code, kind, hint) for yt-dlp's error output.
+JS_CHALLENGE_PATTERNS = ("challenge solving failed", "challenge solver script", "only images are available")
+JS_CHALLENGE_HINT = (
+    "yt-dlp could not solve YouTube's JavaScript challenge, so only thumbnails were offered. Install yt-dlp "
+    'with its challenge solver: python3 -m pip install -U "yt-dlp[default]" (Windows: py -m pip install -U '
+    '"yt-dlp[default]"), or use the official yt-dlp executable and run yt-dlp -U. You also need Deno or Node.js.'
+)
+PARTIAL_DECRYPT_HINT = (
+    "Most cookies were read but some, probably the YouTube sign-in, could not be decrypted (often cookies "
+    "saved before the browser's key changed). Sign out of YouTube and back in, close the browser and run "
+    "this again; or use the DownTube sign-in window instead: run this script with --signin."
+)
 
-    Cookie problems are looked for in the whole output (they are often only WARNING lines before a
-    "sign in" error); everything else only in ``ERROR:`` lines when there are any.
+
+def _evidence(stderr: str, needle: str) -> str:
+    """The first output line containing ``needle`` (case-insensitive), for quoting in messages."""
+    for ln in stderr.splitlines():
+        if needle in ln.lower().replace("’", "'"):
+            return ln.strip()[:400]
+    return last_error_line(stderr)
+
+
+def classify(stderr: str) -> tuple[str, str, str, str]:
+    """Return (code, kind, hint, evidence line) for yt-dlp's error output.
+
+    Cookie and JavaScript-challenge problems are looked for in the whole output (they are often only
+    WARNING lines before a misleading error); everything else only in ``ERROR:`` lines when there are any.
     """
     full = stderr.lower().replace("’", "'")
     errors = [ln for ln in full.splitlines() if ln.lstrip().startswith("error")]
     text = "\n".join(errors) if errors else full
+    for pat in JS_CHALLENGE_PATTERNS:
+        if pat in full:
+            return "js_challenge", "fatal", JS_CHALLENGE_HINT, _evidence(stderr, pat)
     if re.search(r"extracted 0 cookies from", full):
         return (
             "cookies_empty",
             "fatal",
-            "The browser profile yt-dlp read has no cookies. Sign in to YouTube in that browser, or pick the "
-            "browser you use for YouTube with --browser.",
+            "The browser profile yt-dlp read has no cookies. Sign in to YouTube in that browser, or use the "
+            "DownTube sign-in window (--signin).",
+            _evidence(stderr, "extracted 0 cookies"),
         )
     for code, kind, patterns, hint in _RULES:
         if code in ("cookies_not_found", "cookies_locked"):
             if all(p in full for p in patterns):
-                return code, kind, hint
+                return code, kind, hint, _evidence(stderr, patterns[0])
         elif code == "cookies_decrypt":
             if "decrypt" in full and "cookie" in full:
-                return code, kind, hint
-        elif any(p in text for p in patterns):
-            return code, kind, hint
-    return "ytdlp_error", "unknown", "yt-dlp failed for an unrecognised reason; see the output above."
+                m = re.search(r"extracted (\d+) cookies from \S+ \((\d+) could not be decrypted\)", full)
+                if m and int(m[1]) > int(m[2]):
+                    return code, kind, PARTIAL_DECRYPT_HINT, _evidence(stderr, "could not be decrypted")
+                return code, kind, hint, _evidence(stderr, "decrypt")
+        else:
+            for p in patterns:
+                if p in text:
+                    return code, kind, hint, _evidence(stderr, p) if kind == "fatal" else last_error_line(stderr)
+    return (
+        "ytdlp_error",
+        "unknown",
+        "yt-dlp failed for an unrecognised reason; see the output above.",
+        last_error_line(stderr),
+    )
+
+
+def warning_lines(stderr: str, limit: int = 5) -> list[str]:
+    return [ln.strip()[:300] for ln in stderr.splitlines() if ln.lstrip().upper().startswith("WARNING")][-limit:]
 
 
 def last_error_line(stderr: str) -> str:
@@ -250,8 +289,11 @@ class Log:
         self.path = path
 
     def __call__(self, msg: str = "") -> None:
-        print(msg, flush=True)
-        self.file(msg)
+        self.file(msg)  # first: the log must not depend on the console still being there
+        try:
+            print(msg, flush=True)
+        except (OSError, ValueError):
+            pass
 
     def file(self, msg: str) -> None:
         if self.path is None:
@@ -390,6 +432,332 @@ class _Progress:
         return chunk
 
 
+# --------------------------------------------------------------------------- sign-in window (Chromium, DevTools)
+
+# The sign-in window is a separate browser profile that only this script uses. You sign in to
+# YouTube there once (--signin). On each run the script starts that profile in the background and
+# asks the browser itself for its cookies over the DevTools protocol, so no keyring or cookie
+# decryption is involved. The cookies go into a temporary cookies.txt for yt-dlp and are deleted
+# when the run ends. The sign-in window is a plain browser window (no remote control), which is
+# what Google's sign-in expects.
+
+SIGNIN_DIR = "signin-profile"
+SIGNIN_EXPIRED_HINT = (
+    "Run this script with --signin, sign in to YouTube in the window (check an age-restricted video "
+    "plays), close the window, and run this again."
+)
+SIGNIN_TIMEOUT_S = 15 * 60
+LAUNCH_TIMEOUT_S = 30
+COOKIE_DOMAINS = ("youtube.com", "google.com")
+# yt-dlp treats a YouTube session as signed in when one of these is present for youtube.com.
+LOGIN_COOKIES = ("SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID")
+
+
+def chromium_candidates() -> list[str]:
+    """Chromium-based browsers to try, in order, for this platform."""
+    if sys.platform == "win32":
+        roots = [os.environ.get(v, "") for v in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
+        rel = (
+            r"Google\Chrome\Application\chrome.exe",
+            r"Microsoft\Edge\Application\msedge.exe",
+            r"Chromium\Application\chrome.exe",
+            r"BraveSoftware\Brave-Browser\Application\brave.exe",
+        )
+        return [str(Path(r) / p) for p in rel for r in roots if r]
+    if sys.platform == "darwin":
+        return [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        ]
+    names = ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge", "brave-browser")
+    return [p for p in (shutil.which(n) for n in names) if p]
+
+
+def find_chromium(override: str | None = None) -> str:
+    if override:
+        if Path(override).is_file() or shutil.which(override):
+            return shutil.which(override) or override
+        raise Fatal("browser_missing", f"browser not found: {override}")
+    for c in chromium_candidates():
+        if Path(c).is_file():
+            return c
+    raise Fatal(
+        "browser_missing",
+        "no Chrome, Chromium, Edge or Brave found for the sign-in window",
+        "Install one of them, or give its path with --browser-path. (Firefox cannot be used for the sign-in window.)",
+    )
+
+
+def _profile_flags() -> list[str]:
+    """Flags used for BOTH the visible and the background launch, so they store cookies the same way.
+
+    A background (headless) browser does not use the desktop keyring; without these flags it could
+    not decrypt cookies the visible window saved.
+    """
+    if sys.platform.startswith("linux"):
+        return ["--password-store=basic"]
+    if sys.platform == "darwin":
+        return ["--use-mock-keychain"]
+    return []
+
+
+def _base_args(exe: str, profile: Path) -> list[str]:
+    return [exe, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", *_profile_flags()]
+
+
+class WebSocket:
+    """A minimal RFC 6455 client: text frames, fragmentation, ping/pong. Enough for DevTools."""
+
+    def __init__(self, url: str, timeout: float = 30.0) -> None:
+        import base64
+        import hashlib
+        import socket
+
+        u = urllib.parse.urlsplit(url)
+        if u.scheme != "ws" or u.hostname not in ("127.0.0.1", "localhost"):
+            raise ValueError(f"refusing websocket URL {url!r}")
+        self.sock = socket.create_connection((u.hostname, u.port or 80), timeout=timeout)
+        key = base64.b64encode(os.urandom(16)).decode()
+        path = u.path + (f"?{u.query}" if u.query else "")
+        self.sock.sendall(
+            (
+                f"GET {path} HTTP/1.1\r\nHost: {u.hostname}:{u.port}\r\nUpgrade: websocket\r\n"
+                f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            ).encode()
+        )
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise ConnectionError("websocket handshake: connection closed")
+            head += chunk
+        head, _, self._buf = head.partition(b"\r\n\r\n")
+        lines = head.decode("latin-1").split("\r\n")
+        if " 101 " not in lines[0] + " ":
+            raise ConnectionError(f"websocket handshake refused: {lines[0]}")
+        accept = base64.b64encode(
+            hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()  # noqa: S324 - RFC 6455
+        ).decode()
+        if not any(
+            ln.lower().startswith("sec-websocket-accept:") and ln.split(":", 1)[1].strip() == accept for ln in lines
+        ):
+            raise ConnectionError("websocket handshake: bad Sec-WebSocket-Accept")
+
+    def _read(self, n: int) -> bytes:
+        while len(self._buf) < n:
+            chunk = self.sock.recv(max(65536, n - len(self._buf)))
+            if not chunk:
+                raise ConnectionError("websocket closed")
+            self._buf += chunk
+        out, self._buf = self._buf[:n], self._buf[n:]
+        return out
+
+    def _send_frame(self, opcode: int, payload: bytes) -> None:
+        header = bytearray([0x80 | opcode])
+        n = len(payload)
+        if n < 126:
+            header.append(0x80 | n)
+        elif n < 1 << 16:
+            header += bytes([0x80 | 126]) + n.to_bytes(2, "big")
+        else:
+            header += bytes([0x80 | 127]) + n.to_bytes(8, "big")
+        mask = os.urandom(4)
+        self.sock.sendall(bytes(header) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+    def send(self, text: str) -> None:
+        self._send_frame(0x1, text.encode("utf-8"))
+
+    def recv(self) -> str:
+        parts: list[bytes] = []
+        while True:
+            b0, b1 = self._read(2)
+            opcode, n = b0 & 0x0F, b1 & 0x7F
+            if n == 126:
+                n = int.from_bytes(self._read(2), "big")
+            elif n == 127:
+                n = int.from_bytes(self._read(8), "big")
+            mask = self._read(4) if b1 & 0x80 else b""
+            data = self._read(n)
+            if mask:
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+            if opcode == 0x8:
+                raise ConnectionError("websocket closed by the browser")
+            if opcode == 0x9:
+                self._send_frame(0xA, data)
+                continue
+            if opcode in (0x1, 0x2, 0x0):
+                parts.append(data)
+                if b0 & 0x80:
+                    return b"".join(parts).decode("utf-8")
+
+    def close(self) -> None:
+        try:
+            self._send_frame(0x8, b"")
+        except OSError:
+            pass
+        self.sock.close()
+
+
+class DevTools:
+    """Browser-level DevTools session."""
+
+    def __init__(self, ws_url: str) -> None:
+        self.ws = WebSocket(ws_url)
+        self.next_id = 0
+
+    def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        self.next_id += 1
+        my_id = self.next_id
+        self.ws.send(json.dumps({"id": my_id, "method": method, "params": params or {}}))
+        while True:
+            msg = json.loads(self.ws.recv())
+            if msg.get("id") == my_id:
+                if "error" in msg:
+                    raise ConnectionError(f"DevTools {method}: {msg['error'].get('message')}")
+                return msg.get("result") or {}
+
+    def close(self) -> None:
+        self.ws.close()
+
+
+def _wait_devtools(profile: Path, proc: subprocess.Popen[Any], timeout: float) -> str:
+    """The browser writes its DevTools port to <profile>/DevToolsActivePort once it is listening."""
+    port_file = profile / "DevToolsActivePort"
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise Fatal(
+                "signin_window_open",
+                "the browser exited at once (is the DownTube sign-in window still open?)",
+                "Close the DownTube sign-in window, then run this again.",
+            )
+        try:
+            port, path = port_file.read_text(encoding="utf-8").split("\n")[:2]
+            if port.strip().isdigit() and path.strip():
+                return f"ws://127.0.0.1:{port.strip()}{path.strip()}"
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.2)
+    raise Fatal("browser_timeout", f"the browser did not start within {int(timeout)} s")
+
+
+def _stop(proc: subprocess.Popen[Any]) -> None:
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+def read_profile_cookies(exe: str, profile: Path, url: str = "https://www.youtube.com/") -> list[dict[str, Any]]:
+    """Start the profile in the background, load ``url`` (refreshes rotating cookies), return its cookies."""
+    if not (profile / "Default").is_dir():
+        raise Fatal(
+            "signin_missing", "the DownTube sign-in window has not been set up", "Run this script with --signin first."
+        )
+    (profile / "DevToolsActivePort").unlink(missing_ok=True)
+    args = [
+        *_base_args(exe, profile),
+        "--headless=new",
+        "--remote-debugging-port=0",
+        "--remote-debugging-address=127.0.0.1",
+        url,
+    ]
+    proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        dt = DevTools(_wait_devtools(profile, proc, LAUNCH_TIMEOUT_S))
+        try:
+            time.sleep(3)  # let the page load so YouTube can refresh its session cookies
+            cookies: list[dict[str, Any]] = dt.call("Storage.getCookies").get("cookies", [])
+            try:
+                dt.call("Browser.close")
+            except (ConnectionError, OSError):
+                pass
+        finally:
+            dt.close()
+    finally:
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            _stop(proc)
+    return cookies
+
+
+def _ours(domain: str) -> bool:
+    d = domain.lstrip(".").lower()
+    return any(d == x or d.endswith("." + x) for x in COOKIE_DOMAINS)
+
+
+def signed_in(cookies: list[dict[str, Any]]) -> bool:
+    return any(
+        c.get("name") in LOGIN_COOKIES and _ours(str(c.get("domain", ""))) and "youtube" in str(c.get("domain"))
+        for c in cookies
+    )
+
+
+def write_cookies_txt(cookies: list[dict[str, Any]], path: Path) -> int:
+    """Write YouTube/Google cookies in the Netscape format yt-dlp reads (owner-only file). Returns the count."""
+    lines = ["# Netscape HTTP Cookie File", "# Written by downtube-fetch for one run; deleted afterwards.", ""]
+    n = 0
+    for c in cookies:
+        domain = str(c.get("domain", ""))
+        if not _ours(domain) or not c.get("name"):
+            continue
+        expires = c.get("expires", -1)
+        expiry = int(expires) if isinstance(expires, (int, float)) and expires > 0 else 0
+        fields = [
+            domain,
+            "TRUE" if domain.startswith(".") else "FALSE",
+            str(c.get("path") or "/"),
+            "TRUE" if c.get("secure") else "FALSE",
+            str(expiry),
+            str(c["name"]),
+            str(c.get("value", "")),
+        ]
+        if any("\t" in f or "\n" in f for f in fields):
+            continue
+        lines.append("\t".join(fields))
+        n += 1
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return n
+
+
+def run_signin(exe: str, profile: Path, log: Log, timeout: float = SIGNIN_TIMEOUT_S) -> None:
+    """Open the sign-in window, wait until it is closed, then check the session took."""
+    profile.mkdir(parents=True, exist_ok=True)
+    log(f"Opening the DownTube sign-in window ({Path(exe).name}, profile {profile}).")
+    log("Sign in to YouTube there, check that an age-restricted video plays, then CLOSE THAT WINDOW.")
+    started = time.monotonic()
+    proc = subprocess.Popen(
+        [*_base_args(exe, profile), "https://www.youtube.com/"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _stop(proc)
+        raise Fatal(
+            "signin_timeout", f"the sign-in window was open for more than {int(timeout // 60)} minutes"
+        ) from None
+    if time.monotonic() - started < 3:
+        raise Fatal(
+            "signin_window_open",
+            "the browser closed at once (a DownTube sign-in window may already be open)",
+            "Finish in the window that is already open and close it, then run --signin again.",
+        )
+    if not signed_in(read_profile_cookies(exe, profile)):
+        raise Fatal(
+            "signin_not_done",
+            "the sign-in window is not signed in to YouTube",
+            "Run --signin again and sign in on youtube.com (top right) before closing the window.",
+        )
+    log("Signed in. Run the script without --signin to fetch the videos.")
+
+
 # --------------------------------------------------------------------------- local tools
 
 
@@ -475,7 +843,11 @@ def cookies_arg(browser: str, keyring: str) -> str:
 
 def ytdlp_command(base: list[str], video_id: str, cap: int, opts: argparse.Namespace, folder: Path) -> list[str]:
     """The same quality rules DownTube uses: original streams up to the cap, MP4, metadata embedded."""
-    cmd = [*base, "--cookies-from-browser", cookies_arg(opts.browser, opts.keyring)]
+    cookie_args = getattr(opts, "cookie_args", None) or [
+        "--cookies-from-browser",
+        cookies_arg(opts.browser, opts.keyring),
+    ]
+    cmd = [*base, *cookie_args]
     if opts.js_runtime != "deno":
         cmd += ["--js-runtimes", opts.js_runtime]
     return cmd + [
@@ -543,8 +915,14 @@ class Runner:
                 return found
             if code == 0:
                 err += "\nERROR: yt-dlp finished but no video file was found"
-            kind_code, kind, hint = classify(err)
-            message = last_error_line(err)
+            kind_code, kind, hint, message = classify(err)
+            for w in warning_lines(err):
+                self.log.file(f"    yt-dlp {w}")
+            if (
+                kind_code in ("age_restricted", "login_required")
+                and getattr(self.opts, "cookie_source", "") == "signin"
+            ):
+                hint = SIGNIN_EXPIRED_HINT
             if kind == "fatal":
                 raise Fatal(kind_code, message, hint)
             retry = kind in ("transient", "unknown") and attempt < DOWNLOAD_ATTEMPTS
@@ -622,12 +1000,15 @@ def run_batch(
     api: Api, runner: Runner, jobs: list[dict[str, Any]], log: Log, pause_s: float, res: dict[str, list[Any]]
 ) -> None:
     """Fetch and upload each job, filling ``res`` as it goes (so a Fatal stop still has the results)."""
-    auth_streak = unknown_streak = 0
+    auth_streak = unknown_streak = format_streak = 0
     for i, job in enumerate(jobs, 1):
         log(f"[{i}/{len(jobs)}] {describe(job)}")
         try:
             path = runner.download(job)
             outcome = runner.upload(job, path)
+        except KeyboardInterrupt:
+            res["not_tried"] = jobs[i - 1 :]
+            raise
         except VideoFailed as e:
             log(f"    FAILED {e.code}: {e.message}")
             if e.hint:
@@ -636,14 +1017,26 @@ def run_batch(
             api.report(job["job_id"], "failed", e.code, e.message)
             auth_streak = auth_streak + 1 if e.code in ("age_restricted", "login_required") else 0
             unknown_streak = unknown_streak + 1 if e.transient else 0
+            format_streak = format_streak + 1 if e.code == "format_unavailable" else 0
             if auth_streak >= STREAK_LIMIT:
                 res["not_tried"] = jobs[i:]
+                if getattr(runner.opts, "cookie_source", "") == "signin":
+                    advice = SIGNIN_EXPIRED_HINT
+                else:
+                    advice = (
+                        "yt-dlp is probably not reading a signed-in YouTube session. Open YouTube in the browser "
+                        f"you chose ({runner.opts.browser}), check you are signed in and the videos play, close "
+                        "the browser, and run this again; or use the DownTube sign-in window (--signin)."
+                    )
                 raise Fatal(
-                    "signin_not_working",
-                    f"{auth_streak} videos in a row still needed a signed-in account",
-                    "yt-dlp is probably not reading a signed-in YouTube session. Open YouTube in the browser "
-                    f"you chose ({runner.opts.browser}), check you are signed in and the videos play, close "
-                    "the browser, and run this again (or pick another browser with --browser).",
+                    "signin_not_working", f"{auth_streak} videos in a row still needed a signed-in account", advice
+                ) from e
+            if format_streak >= STREAK_LIMIT:
+                res["not_tried"] = jobs[i:]
+                raise Fatal(
+                    "no_formats",
+                    f"{format_streak} videos in a row had no downloadable format",
+                    "This is almost always yt-dlp, not the videos. " + JS_CHALLENGE_HINT,
                 ) from e
             if unknown_streak >= STREAK_LIMIT:
                 res["not_tried"] = jobs[i:]
@@ -656,7 +1049,7 @@ def run_batch(
             res["not_tried"] = jobs[i - 1 :]
             raise
         else:
-            auth_streak = unknown_streak = 0
+            auth_streak = unknown_streak = format_streak = 0
             if outcome == "uploaded":
                 log("    uploaded and archived")
                 res["uploaded"].append(job)
@@ -706,7 +1099,17 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         description="Download the videos you selected in DownTube with your own YouTube account and upload them.",
     )
     p.add_argument(
-        "--browser", choices=BROWSERS, default=BROWSER, help=f"browser signed in to YouTube (default {BROWSER})"
+        "--signin",
+        action="store_true",
+        help="open the DownTube sign-in window (Chrome/Chromium/Edge/Brave) to sign in to YouTube, then exit",
+    )
+    p.add_argument("--browser-path", metavar="PATH", help="the Chromium-based browser to use for the sign-in window")
+    p.add_argument("--cookies", type=Path, metavar="FILE", help="use this cookies.txt file instead of a browser")
+    p.add_argument(
+        "--browser",
+        choices=BROWSERS,
+        default=None,
+        help=f"read cookies from this browser instead of the sign-in window (default without one: {BROWSER})",
     )
     p.add_argument("--keyring", choices=KEYRINGS, default=KEYRING, help="Linux keyring for Chromium-based browsers")
     p.add_argument(
@@ -748,8 +1151,17 @@ def main(argv: list[str] | None = None, api: Api | None = None) -> int:
         return 2
     log = Log(folder / "downtube-fetch.log")
     log.file(f"---- run started (script v{SCRIPT_VERSION}, Python {sys.version.split()[0]}, {sys.platform})")
+    profile = folder / SIGNIN_DIR
+    if opts.signin:
+        try:
+            run_signin(find_chromium(opts.browser_path), profile, log)
+            return 0
+        except Fatal as e:
+            log(f"STOPPED: {e.message}" + (f"\n→ {e.hint}" if e.hint else ""))
+            return 2
     res = new_results()
     fatal: Fatal | None = None
+    run_cookies = folder / ".cookies-this-run.txt"
     try:
         log(f"DownTube: {api.server}" + (f"   (access expires {EXPIRES})" if EXPIRES else ""))
         batch = api.batch()
@@ -769,14 +1181,14 @@ def main(argv: list[str] | None = None, api: Api | None = None) -> int:
         version = ytdlp_version(ytdlp)
         age = version_age_days(version)
         log(f"yt-dlp {version}" + (f" ({age} days old)" if age is not None else ""))
-        if age is not None and age > 60:
+        if age is not None and age > 30:
             log("  ! yt-dlp is old; YouTube changes often. Update it (yt-dlp -U, or pip install -U yt-dlp).")
         check_ffmpeg()
         js = pick_js_runtime(opts.js_runtime)
         if js != opts.js_runtime:
             log(f"  {opts.js_runtime} not found; using {js}")
             opts.js_runtime = js
-        log(f"Browser cookies: {cookies_arg(opts.browser, opts.keyring)}   Working folder: {folder}")
+        log(f"Cookies: {choose_cookies(opts, profile, run_cookies)}   Working folder: {folder}")
         log("")
         run_batch(api, Runner(api, ytdlp, opts, folder, log), jobs, log, opts.pause, res)
     except Fatal as e:
@@ -784,7 +1196,33 @@ def main(argv: list[str] | None = None, api: Api | None = None) -> int:
     except KeyboardInterrupt:
         log("\nInterrupted.")
         fatal = Fatal("interrupted", "interrupted by you", "Run the script again to continue.")
+    finally:
+        try:
+            run_cookies.unlink()
+        except OSError:
+            pass
     return summary(res, log, fatal, folder)
+
+
+def choose_cookies(opts: argparse.Namespace, profile: Path, run_cookies: Path) -> str:
+    """Pick the cookie source (file > explicit --browser > sign-in window > default browser) and set it up."""
+    if opts.cookies:
+        if not opts.cookies.is_file():
+            raise Fatal("cookies_file_missing", f"cookies file not found: {opts.cookies}")
+        opts.cookie_source, opts.cookie_args = "file", ["--cookies", str(opts.cookies)]
+        return f"file {opts.cookies}"
+    if opts.browser is None and (profile / "Default").is_dir():
+        cookies = read_profile_cookies(find_chromium(opts.browser_path), profile)
+        if not signed_in(cookies):
+            raise Fatal(
+                "signin_expired", "the DownTube sign-in window is no longer signed in to YouTube", SIGNIN_EXPIRED_HINT
+            )
+        n = write_cookies_txt(cookies, run_cookies)
+        opts.cookie_source, opts.cookie_args = "signin", ["--cookies", str(run_cookies)]
+        return f"DownTube sign-in window ({n} YouTube/Google cookies, used for this run only)"
+    opts.browser = opts.browser or BROWSER
+    opts.cookie_source, opts.cookie_args = "browser", None
+    return f"browser {cookies_arg(opts.browser, opts.keyring)}"
 
 
 def _wait_on_windows(argv: list[str]) -> None:

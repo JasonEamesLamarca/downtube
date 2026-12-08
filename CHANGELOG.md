@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Sign-in window for the download-with-my-account script.** `downtube-fetch.py --signin` opens
+  Chrome/Chromium/Edge/Brave with a separate profile; sign in to YouTube once and close it. Each run then
+  reads that profile's cookies from the browser itself (DevTools protocol, local only) into a temporary
+  cookies.txt, so no keyring or cookie decryption is needed. Also `--cookies FILE` and `--browser-path`.
+
+### Fixed
+- The script now stops at once, with the install command, when yt-dlp cannot solve YouTube's
+  JavaScript challenge (it used to report "Requested format is not available" for every video), and
+  after three "no downloadable format" failures in a row.
+- When only some browser cookies can be decrypted, the advice is to sign in again or use the sign-in
+  window, not to change the keyring. Stop messages quote the yt-dlp line that caused them.
+- yt-dlp's warnings for failed videos go into the log; videos not tried are listed after Ctrl-C; the
+  log is written even if the console is gone; yt-dlp older than 30 days (was 60) is flagged.
+
 ## [0.8.0] - 2026-12-08
 
 ### Added

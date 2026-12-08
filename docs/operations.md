@@ -214,6 +214,23 @@ For more than a few videos, let a script do the steps above for you:
    options (`--browser`, `--keyring`, `--js-runtime`, `--dir`, `--only VIDEO_ID`, `--list`,
    `--keep-files`, `--pause`).
 
+**Where the YouTube sign-in comes from.** In this order:
+
+1. `--cookies FILE`: a cookies.txt you exported yourself.
+2. `--browser NAME`: read the cookies of your everyday browser (yt-dlp `--cookies-from-browser`). This
+   is what fails most often: locked cookie stores, keyrings, cookies that cannot be decrypted.
+3. **The DownTube sign-in window (recommended).** Run `python3 downtube-fetch.py --signin` once
+   (Windows: `py downtube-fetch.py --signin`). It opens Chrome, Chromium, Edge or Brave (`--browser-path`
+   to choose) with a separate profile in the working folder (`downtube-fetch/signin-profile`), as a
+   normal window without remote control. Sign in to YouTube, check that an age-restricted video plays,
+   close the window. On each run the script starts that profile in the background, asks the browser
+   itself for its YouTube/Google cookies over the DevTools protocol (local port only), writes them to
+   a temporary cookies.txt for yt-dlp and deletes it when the run ends. No keyring or decryption by
+   yt-dlp is involved. On Linux the profile stores cookies with Chromium's basic password store (and on
+   macOS a mock keychain) so the background browser can read what the window saved: anyone who can read
+   that folder can use the sign-in, so keep it private, and delete the folder to sign out.
+4. Otherwise the browser chosen on the page (Firefox by default).
+
 The script checks its tools first, then works through the videos one by one: it runs yt-dlp with
 the same quality rules as the single-video command, uploads the file, and removes the local copy
 once DownTube has archived it. It handles errors per batch:
@@ -224,12 +241,16 @@ once DownTube has archived it. It handles errors per batch:
 | Video unavailable, private, members-only, geo-blocked, not yet premiered, no format | Records the reason, skips the video, goes on. |
 | DownTube rejects the file (duration, resolution, wrong video) | Records the reason, keeps the file in the working folder, goes on. |
 | Cookie store missing, locked, undecryptable or empty; YouTube bot check or rate limit; no JavaScript runtime or ffmpeg | Stops at once with the fix: the same problem would fail every remaining video. |
+| yt-dlp cannot solve YouTube's JavaScript challenge (`n challenge solving failed`, `Only images are available`) | Stops at once: install yt-dlp with its challenge solver, `pip install -U "yt-dlp[default]"`. |
+| Some cookies could not be decrypted (`Extracted N cookies … (M could not be decrypted)`) | Stops: sign out of YouTube and back in, or use the sign-in window. |
+| Three videos in a row have no downloadable format | Stops: almost always yt-dlp's challenge solver, not the videos. |
+| Sign-in window still open, not signed in, or signed out since | Stops with what to do (`--signin` again). |
 | Three videos in a row still need a signed-in account, or three in a row fail for unexplained reasons | Stops with advice (yt-dlp is probably not reading a signed-in session). |
 | Script access expired or revoked; archive full | Stops. |
 
 It waits about 8 seconds between videos (`--pause`) so the account is not hammered. At the end it
-prints a summary (uploaded, already archived, failed with reasons, not tried) and writes
-`downtube-fetch/downtube-fetch.log` next to the script. Run it again to continue: archived videos
+prints a summary (uploaded, already archived, failed with reasons, not tried, also after Ctrl-C) and writes
+`downtube-fetch/downtube-fetch.log` next to the script, including yt-dlp's warnings for each failed video. It warns when yt-dlp is more than 30 days old. Run it again to continue: archived videos
 are skipped and a file already downloaded is uploaded without downloading it again. Exit codes: 0 all
 done, 1 some videos failed, 2 stopped early.
 
