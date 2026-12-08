@@ -54,7 +54,13 @@ async def upload_import(
     user: User = Depends(require_acknowledged),
 ) -> JobOut:
     """Upload a file the user downloaded themselves; the raw request body is the file."""
-    video_id = _owned_job(job_id, user)
+    return await receive_upload(job_id, _owned_job(job_id, user), request, filename, user)
+
+
+async def receive_upload(
+    job_id: int, video_id: str, request: Request, filename: str | None, user: User, origin: str = "upload"
+) -> JobOut:
+    """Stream the request body to disk and import it for ``job_id`` (owner already checked)."""
     named = importer.video_id_from_name(filename or "")
     if named and named != video_id:
         raise ApiError(422, "wrong_video", f"the file name says it is video {named}, not {video_id}")
@@ -77,7 +83,7 @@ async def upload_import(
                     size += len(chunk)
         if size == 0:
             raise ApiError(422, "empty_upload", "the uploaded file is empty")
-        await run_in_threadpool(importer.import_file, dest, video_id, origin="upload", user_id=user.id, job_id=job_id)
+        await run_in_threadpool(importer.import_file, dest, video_id, origin=origin, user_id=user.id, job_id=job_id)
     except ClientDisconnect:
         log.info("upload for job %s aborted by the client", job_id)
         raise ApiError(400, "upload_aborted", "the upload was interrupted") from None

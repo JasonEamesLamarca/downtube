@@ -468,3 +468,23 @@ class AuditEvent(Base):
     action: Mapped[str] = mapped_column(String(64))  # login, logout, settings.update, account.disconnect, ...
     detail: Mapped[dict | None] = mapped_column(JSON)
     ip: Mapped[str | None] = mapped_column(String(64))
+
+
+class ScriptToken(Base):
+    """A token for the local batch-download script ("download failed videos with my account").
+
+    Only the SHA-256 of the token is stored. It is scoped to one user and to the download jobs
+    chosen on the page, expires, and can be revoked. ``results`` holds what the script reported
+    per job: ``{"<job id>": {"outcome": ..., "code": ..., "message": ..., "at": ...}}``.
+    """
+
+    __tablename__ = "script_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    job_ids: Mapped[list] = mapped_column(JSON)
+    results: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    expires_at: Mapped[datetime]
+    last_used_at: Mapped[datetime | None]

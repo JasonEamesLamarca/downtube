@@ -403,3 +403,40 @@ export interface LibraryChannelOut {
   title: string;
   count: number;
 }
+
+// ---- local fetch (batch "download with my account" script)
+export type LocalOutcome = 'uploaded' | 'failed' | 'skipped' | 'archived' | 'pending';
+
+export interface LocalScriptRequest {
+  job_ids: number[];
+  expires_hours: number;
+  browser: 'chrome' | 'chromium' | 'firefox' | 'edge' | 'brave' | 'opera' | 'vivaldi' | 'safari';
+  keyring: 'auto' | 'gnomekeyring' | 'kwallet6' | 'kwallet5' | 'basictext';
+  js_runtime: 'deno' | 'node' | 'bun';
+}
+
+export interface LocalScriptOut {
+  id: number;
+  filename: string;
+  expires_at: string;
+  script: string;
+}
+
+export interface LocalRunItem {
+  job_id: number;
+  video_id: string | null;
+  title: string | null;
+  outcome: LocalOutcome;
+  code: string | null;
+  message: string | null;
+  at: string | null;
+}
+
+export interface LocalRunOut {
+  id: number;
+  created_at: string;
+  expires_at: string;
+  last_used_at: string | null;
+  expired: boolean;
+  items: LocalRunItem[];
+}

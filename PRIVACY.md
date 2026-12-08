@@ -44,6 +44,10 @@ Your YouTube watch history is not accessed. The app does not use the search API.
 
 DownTube never receives your YouTube or Google browser cookies. The **Download myself** command reads
 them on your own computer, inside yt-dlp, and only the resulting video file is sent to DownTube.
+The batch script (**Download selected with my account**) works the same way: cookies are read by
+yt-dlp on your computer and never sent. DownTube stores only the SHA-256 of the script's key, the
+selected download IDs, its expiry and the per-video results the script reports (outcome, error code
+and yt-dlp's error message).
 
 ### OAuth scopes requested
 

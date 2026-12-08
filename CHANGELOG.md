@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-08
+
+### Added
+- **Download failed videos with your account, in a batch.** Downloads → Failed (or Cancelled /
+  Other): tick videos, **Download selected with my account**, choose the browser and how long the
+  script may be used (1 hour–7 days). DownTube saves `downtube-fetch.py`, a single Python 3.9+
+  script (standard library only, Windows/macOS/Linux) with the server address and a key built in.
+  It checks yt-dlp, ffmpeg and the JavaScript runtime, downloads each video with yt-dlp reading the
+  browser's YouTube sign-in on that computer (DownTube still never receives cookies), uploads it
+  through the usual import checks, retries network errors, skips and records per-video failures,
+  stops early with a fix for problems that would fail every video (cookies, bot check, rate limit,
+  sign-in not working three times in a row), resumes on the next run, and ends with a summary.
+- **Download-with-my-account scripts** card on the Downloads page: per script, archived / failed
+  (with reasons) / waiting counts, last use, and **Revoke**.
+- API: `POST/GET /api/local-fetch/scripts`, `DELETE /api/local-fetch/scripts/{id}`; for the script
+  (`Authorization: Bearer dtf_…`, scoped to the selected downloads): `GET /api/local-fetch/batch`,
+  `PUT /api/local-fetch/jobs/{id}/file`, `POST /api/local-fetch/jobs/{id}/result`.
+- Database migration `0004`: table `script_tokens` (SHA-256 of the key, selected job IDs, reported
+  results, expiry).
+
 ## [0.7.0] - 2026-12-06
 
 ### Added

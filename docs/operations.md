@@ -200,6 +200,48 @@ The import folder holds a `.plexignore` so Plex does not index files waiting the
 through the web server in one request; the DSM reverse proxy allows large uploads by default, other
 reverse proxies may need their request size limit raised (nginx `client_max_body_size`).
 
+### Many videos at once: the download-with-my-account script
+
+For more than a few videos, let a script do the steps above for you:
+
+1. **Downloads → Failed** (or Cancelled / Other): tick the videos, or *Select all on this page*
+   (the selection is kept across pages), then **Download selected with my account**.
+2. Pick the browser you are signed in to YouTube with (and, on Linux, the keyring and the
+   JavaScript runtime) and how long the script may be used (1 hour to 7 days, default 24 hours).
+   **Create and download the script** saves `downtube-fetch.py`.
+3. On that computer, with Python 3.9+, yt-dlp, ffmpeg and Deno (or Node.js) installed, close the
+   browser and run `python3 downtube-fetch.py` (Windows: `py downtube-fetch.py`). `--help` lists the
+   options (`--browser`, `--keyring`, `--js-runtime`, `--dir`, `--only VIDEO_ID`, `--list`,
+   `--keep-files`, `--pause`).
+
+The script checks its tools first, then works through the videos one by one: it runs yt-dlp with
+the same quality rules as the single-video command, uploads the file, and removes the local copy
+once DownTube has archived it. It handles errors per batch:
+
+| Situation | What the script does |
+|---|---|
+| Network error, YouTube 5xx, upload interrupted | Retries with a growing wait (10 s, 30 s, 90 s). |
+| Video unavailable, private, members-only, geo-blocked, not yet premiered, no format | Records the reason, skips the video, goes on. |
+| DownTube rejects the file (duration, resolution, wrong video) | Records the reason, keeps the file in the working folder, goes on. |
+| Cookie store missing, locked, undecryptable or empty; YouTube bot check or rate limit; no JavaScript runtime or ffmpeg | Stops at once with the fix: the same problem would fail every remaining video. |
+| Three videos in a row still need a signed-in account, or three in a row fail for unexplained reasons | Stops with advice (yt-dlp is probably not reading a signed-in session). |
+| Script access expired or revoked; archive full | Stops. |
+
+It waits about 8 seconds between videos (`--pause`) so the account is not hammered. At the end it
+prints a summary (uploaded, already archived, failed with reasons, not tried) and writes
+`downtube-fetch/downtube-fetch.log` next to the script. Run it again to continue: archived videos
+are skipped and a file already downloaded is uploaded without downloading it again. Exit codes: 0 all
+done, 1 some videos failed, 2 stopped early.
+
+Progress appears on the Downloads page under **Download-with-my-account scripts**: per script, how
+many videos are archived, failed (with the reason) or waiting, when it was last used, and a
+**Revoke** button. The script carries a key (`dtf_…`, only its SHA-256 is stored) that can only list
+the selected downloads, upload files for them and report results. It stops working when it expires
+or is revoked; expired scripts drop off the list after 30 days. API:
+`POST/GET /api/local-fetch/scripts`, `DELETE /api/local-fetch/scripts/{id}` (signed-in session), and
+for the script, with `Authorization: Bearer dtf_…`: `GET /api/local-fetch/batch`,
+`PUT /api/local-fetch/jobs/{id}/file`, `POST /api/local-fetch/jobs/{id}/result`.
+
 ## Checking format compatibility
 
 To see what a finished file actually contains:
