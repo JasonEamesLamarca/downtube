@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-08
+
 ### Added
 - **Sign-in window for the download-with-my-account script.** `downtube-fetch.py --signin` opens
   Chrome/Chromium/Edge/Brave with a separate profile; sign in to YouTube once and close it. Each run then
@@ -28,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Deno and update yt-dlp. Upload progress no longer prints 100 % twice.
 - yt-dlp's warnings for failed videos go into the log; videos not tried are listed after Ctrl-C; the
   log is written even if the console is gone; yt-dlp older than 30 days (was 60) is flagged.
+- The page's instructions recommend Deno over Node.js and keeping yt-dlp up to date.
 
 ## [0.8.0] - 2026-12-08
 

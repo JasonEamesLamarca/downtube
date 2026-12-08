@@ -241,7 +241,7 @@ def classify(stderr: str) -> tuple[str, str, str, str]:
     if crash:
         hint = (
             f"yt-dlp's JavaScript challenge solver crashed under {crash[1]}. Install Deno, yt-dlp's default "
-            "runtime (https://deno.com), and update yt-dlp (yt-dlp -U, or pip install -U \"yt-dlp[default]\"); "
+            'runtime (https://deno.com), and update yt-dlp (yt-dlp -U, or pip install -U "yt-dlp[default]"); '
             "then run this again. Both fixed this in testing."
         )
         return "js_challenge", "fatal", hint, _evidence(stderr, "error solving n challenge")

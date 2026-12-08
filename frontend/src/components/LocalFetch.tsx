@@ -121,7 +121,9 @@ function RunInstructions({ filename }: { filename: string }) {
         Install, once: <strong>Python 3.9+</strong>, <a className="underline" href="https://github.com/yt-dlp/yt-dlp#installation" target="_blank" rel="noopener noreferrer">yt-dlp</a>{' '}
         <strong>with its challenge solver</strong> (<code>python3 -m pip install -U "yt-dlp[default]"</code>; Windows: <code>py -m pip install -U "yt-dlp[default]"</code>),{' '}
         <a className="underline" href="https://ffmpeg.org/download.html" target="_blank" rel="noopener noreferrer">ffmpeg</a>{' '}
-        and <a className="underline" href="https://deno.com" target="_blank" rel="noopener noreferrer">Deno</a> (or Node.js). The script checks for them and says what is missing.
+        and <a className="underline" href="https://deno.com" target="_blank" rel="noopener noreferrer">Deno</a> (preferred: yt-dlp's solver crashed under Node.js in testing).
+        Keep yt-dlp current (<code>yt-dlp -U</code>, or the pip command again); YouTube changes often. The script checks
+        for all of these and says what is missing.
       </li>
       <li>
         <strong>Recommended:</strong> sign in once in the DownTube sign-in window (needs Chrome, Chromium, Edge or Brave):{' '}
