@@ -1,7 +1,7 @@
 import { http, HttpResponse } from 'msw';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { server } from '../test/server';
 import { renderPage } from '../test/utils';
 import { job } from '../test/fixtures';
@@ -116,5 +116,65 @@ describe('DownloadsPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Scan now' }));
     expect(await screen.findByText('Imported 1 file.')).toBeInTheDocument();
     expect(scanned).toBe(true);
+  });
+
+  it('creates a batch script for the selected failed downloads and lists its progress', async () => {
+    let posted: unknown = null;
+    let revoked = '';
+    const runs = [{
+      id: 5, created_at: '2026-12-08T10:00:00Z', expires_at: '2099-12-09T10:00:00Z', last_used_at: null, expired: false,
+      items: [
+        { job_id: 7, video_id: 'age00000001', title: 'Age one', outcome: 'uploaded', code: null, message: null, at: null },
+        { job_id: 8, video_id: 'age00000002', title: 'Age two', outcome: 'failed', code: 'age_restricted', message: 'Sign in to confirm your age', at: null },
+      ],
+    }];
+    server.use(
+      http.get('/api/downloads/counts', () => HttpResponse.json({ ...counts, running: 0, failed: 2 })),
+      http.get('/api/imports', () => HttpResponse.json(folder)),
+      http.get('/api/downloads', ({ request }) => {
+        const status = new URL(request.url).searchParams.get('status');
+        const items = status === 'failed' ? [
+          job({ id: 7, status: 'failed', title: 'Age one', video_id: 'age00000001', error_code: 'age_restricted', error_message: 'Sign in' }),
+          job({ id: 8, status: 'failed', title: 'Age two', video_id: 'age00000002', error_code: 'age_restricted', error_message: 'Sign in' }),
+        ] : [];
+        return HttpResponse.json({ items, total: items.length, page: 1, page_size: 25 });
+      }),
+      http.post('/api/local-fetch/scripts', async ({ request }) => {
+        posted = await request.json();
+        return HttpResponse.json({ id: 5, filename: 'downtube-fetch.py', expires_at: '2099-12-09T10:00:00Z', script: 'TOKEN = "dtf_x"\n' });
+      }),
+      http.get('/api/local-fetch/scripts', () => HttpResponse.json(posted ? runs : [])),
+      http.delete('/api/local-fetch/scripts/:id', ({ params }) => { revoked = String(params.id); return new HttpResponse(null, { status: 204 }); }),
+    );
+    const createUrl = vi.fn(() => 'blob:x');
+    const revokeUrl = vi.fn();
+    Object.assign(URL, { createObjectURL: createUrl, revokeObjectURL: revokeUrl });
+    const clicked: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { clicked.push(this.download); });
+    setCsrfToken('csrf');
+    const user = userEvent.setup();
+    renderPage(<DownloadsPage />);
+    await user.click(await screen.findByRole('tab', { name: /failed/i }));
+    const batchButton = await screen.findByRole('button', { name: 'Download selected with my account' });
+    expect(batchButton).toBeDisabled();
+    await user.click(await screen.findByRole('checkbox', { name: 'Select Age two' }));
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: 'Select all on this page' }));
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    await user.click(batchButton);
+    await user.selectOptions(await screen.findByLabelText('Script works for'), '72');
+    await user.click(screen.getByRole('button', { name: /create and download the script/i }));
+    expect(await screen.findByText(/Saved/)).toBeInTheDocument();
+    expect(posted).toMatchObject({ job_ids: [8, 7], expires_hours: 72 });
+    expect(createUrl).toHaveBeenCalledTimes(1);
+    expect(clicked).toEqual(['downtube-fetch.py']);
+    click.mockRestore();
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    expect(await screen.findByText('Download-with-my-account scripts')).toBeInTheDocument();
+    expect(screen.getByText('1 archived')).toBeInTheDocument();
+    expect(screen.getByText('1 failed')).toBeInTheDocument();
+    expect(screen.getByText('0 selected')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Revoke script 5' }));
+    await waitFor(() => expect(revoked).toBe('5'));
   });
 });

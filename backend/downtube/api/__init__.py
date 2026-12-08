@@ -10,6 +10,7 @@ from downtube.api import (
     imports,
     library,
     likes,
+    local_fetch,
     settings,
     setup,
     shared,
@@ -19,5 +20,18 @@ from downtube.api import (
 
 api_router = APIRouter()
 api_router.include_router(health.router)
-for _module in (auth, setup, dashboard, subscriptions, likes, downloads, imports, library, shared, settings, users):
+for _module in (
+    auth,
+    setup,
+    dashboard,
+    subscriptions,
+    likes,
+    downloads,
+    imports,
+    local_fetch,
+    library,
+    shared,
+    settings,
+    users,
+):
     api_router.include_router(_module.router)

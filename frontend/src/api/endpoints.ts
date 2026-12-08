@@ -62,4 +62,7 @@ export const endpoints = {
   getGoogleSettings: () => api<T.GoogleSettingsOut>('/admin/google'),
   updateGoogleSettings: (b: T.GoogleSettingsUpdate) => api<T.GoogleSettingsOut>('/admin/google', { method: 'PUT', body: b }),
   logs: (lines = 200) => api<T.LogLines>('/logs', { query: { lines } }),
+  createLocalScript: (b: T.LocalScriptRequest) => api<T.LocalScriptOut>('/local-fetch/scripts', { method: 'POST', body: b }),
+  localScripts: () => api<T.LocalRunOut[]>('/local-fetch/scripts'),
+  revokeLocalScript: (id: number) => api<void>(`/local-fetch/scripts/${id}`, { method: 'DELETE' }),
 };

@@ -591,3 +591,68 @@ class LibraryChannelOut(ApiModel):
     channel_id: str
     title: str
     count: int
+
+
+# ----------------------------------------------------------------- local fetch (batch script)
+
+BrowserT = Literal["chrome", "chromium", "firefox", "edge", "brave", "opera", "vivaldi", "safari"]
+KeyringT = Literal["auto", "gnomekeyring", "kwallet6", "kwallet5", "basictext"]
+JsRuntimeT = Literal["deno", "node", "bun"]
+LocalOutcomeT = Literal["uploaded", "failed", "skipped", "archived", "pending"]
+
+
+class LocalScriptRequest(ApiModel):
+    job_ids: list[int] = Field(min_length=1, max_length=500)
+    expires_hours: int = Field(24, ge=1, le=168)
+    browser: BrowserT = "firefox"
+    keyring: KeyringT = "auto"
+    js_runtime: JsRuntimeT = "deno"
+
+
+class LocalScriptOut(ApiModel):
+    id: int
+    filename: str
+    expires_at: datetime
+    script: str
+
+
+class LocalRunItem(ApiModel):
+    job_id: int
+    video_id: str | None
+    title: str | None
+    outcome: LocalOutcomeT
+    code: str | None = None
+    message: str | None = None
+    at: datetime | None = None
+
+
+class LocalRunOut(ApiModel):
+    id: int
+    created_at: datetime
+    expires_at: datetime
+    last_used_at: datetime | None
+    expired: bool
+    items: list[LocalRunItem]
+
+
+class LocalBatchJob(ApiModel):
+    job_id: int
+    video_id: str
+    title: str | None
+    channel_title: str | None
+    max_height: int
+    duration_s: int | None
+    status: JobStatusT
+    error_code: str | None
+    done: bool
+
+
+class LocalBatchOut(ApiModel):
+    expires_at: datetime
+    jobs: list[LocalBatchJob]
+
+
+class LocalResultIn(ApiModel):
+    outcome: Literal["failed", "skipped"]
+    code: str = Field(max_length=64)
+    message: str = Field("", max_length=500)

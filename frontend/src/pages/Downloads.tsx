@@ -6,6 +6,7 @@ import { ErrorNote, PageHeader, Pagination, ProgressBar, ResolutionNote, Resolut
 import { extractVideoId, formatBytes, formatEta, formatRelative, formatSpeed } from '../lib/format';
 import { SIGN_IN_ERRORS } from '../lib/ytdlp';
 import { ImportDialog, ImportFolderCard, YouTubeLink } from '../components/ManualImport';
+import { LocalFetchDialog, LocalFetchRunsCard } from '../components/LocalFetch';
 
 type Tab = { key: string; label: string; status: JobStatus; counts: JobStatus[] };
 const TABS: Tab[] = [
@@ -18,7 +19,13 @@ const TABS: Tab[] = [
   { key: 'other', label: 'Other', status: 'unsupported', counts: ['unsupported', 'skipped'] },
 ];
 
-function JobRow({ job, onAction, onImport, busy }: { job: JobOut; onAction: (a: 'retry' | 'cancel' | 'pause' | 'resume') => void; onImport: () => void; busy: boolean }) {
+/** Downloads that can be fetched with the user's own account by the batch script. */
+const SELECTABLE: JobStatus[] = ['failed', 'cancelled', 'unsupported', 'skipped'];
+
+function JobRow({ job, onAction, onImport, busy, selected, onSelect }: {
+  job: JobOut; onAction: (a: 'retry' | 'cancel' | 'pause' | 'resume') => void; onImport: () => void; busy: boolean;
+  selected?: boolean; onSelect?: (on: boolean) => void;
+}) {
   const s = job.status;
   const can = {
     pause: s === 'running' || s === 'queued',
@@ -30,6 +37,9 @@ function JobRow({ job, onAction, onImport, busy }: { job: JobOut; onAction: (a: 
   const needsAccount = SIGN_IN_ERRORS.has(job.error_code ?? '');
   return (
     <li className="card flex flex-wrap items-center gap-3 p-3">
+      {onSelect && (
+        <input type="checkbox" className="h-4 w-4" checked={!!selected} onChange={(e) => onSelect(e.target.checked)} aria-label={`Select ${name}`} />
+      )}
       <Thumb src={job.thumbnail_url} />
       <div className="min-w-0 flex-1 basis-64">
         <p className="truncate font-medium">{name}</p>
@@ -76,6 +86,9 @@ export default function DownloadsPage() {
   const [maxH, setMaxH] = useState<ResolutionCap>(null);
   const [inputErr, setInputErr] = useState<string | null>(null);
   const [importing, setImporting] = useState<JobOut | null>(null);
+  const [selected, setSelected] = useState<Map<number, JobOut>>(new Map());
+  const [batchJobs, setBatchJobs] = useState<JobOut[] | null>(null);
+  const toggle = (j: JobOut, on: boolean) => setSelected((prev) => { const m = new Map(prev); if (on) m.set(j.id, j); else m.delete(j.id); return m; });
   const folder = useQuery({ queryKey: ['imports'], queryFn: endpoints.importFolder, refetchInterval: 30000 });
   const t = TABS.find((x) => x.key === tab)!;
   const status = t.key === 'other' ? otherStatus : t.status;
@@ -100,6 +113,10 @@ export default function DownloadsPage() {
     setInputErr(null);
     add.mutate({ video_id: id, max_height: maxH });
   };
+  const selectable = SELECTABLE.includes(status);
+  const pageItems = list.data?.items.filter((j) => SELECTABLE.includes(j.status)) ?? [];
+  const allOnPage = pageItems.length > 0 && pageItems.every((j) => selected.has(j.id));
+  const selectPage = (on: boolean) => setSelected((prev) => { const m = new Map(prev); for (const j of pageItems) { if (on) m.set(j.id, j); else m.delete(j.id); } return m; });
   const countFor = (x: Tab) => x.counts.reduce((n, k) => n + (counts.data?.[k] ?? 0), 0);
 
   return (
@@ -125,11 +142,12 @@ export default function DownloadsPage() {
       </form>
 
       <ImportFolderCard />
+      <LocalFetchRunsCard />
 
       <div role="tablist" aria-label="Download status" className="mb-3 flex flex-wrap gap-1">
         {TABS.map((x) => (
           <button key={x.key} role="tab" aria-selected={tab === x.key} className={`btn ${tab === x.key ? 'btn-primary' : ''}`}
-            onClick={() => { setTab(x.key); setPage(1); }}>
+            onClick={() => { setTab(x.key); setPage(1); setSelected(new Map()); }}>
             {x.label} <span className="badge">{countFor(x)}</span>
           </button>
         ))}
@@ -137,9 +155,25 @@ export default function DownloadsPage() {
       {tab === 'other' && (
         <div className="mb-2">
           <label htmlFor="other-status" className="mr-2 text-sm">Show</label>
-          <select id="other-status" className="input" value={otherStatus} onChange={(e) => { setOtherStatus(e.target.value as JobStatus); setPage(1); }}>
+          <select id="other-status" className="input" value={otherStatus} onChange={(e) => { setOtherStatus(e.target.value as JobStatus); setPage(1); setSelected(new Map()); }}>
             <option value="unsupported">Unsupported</option><option value="skipped">Skipped</option>
           </select>
+        </div>
+      )}
+      {selectable && (
+        <div className="card mb-2 flex flex-wrap items-center gap-2 p-2" aria-label="Batch download with your account">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" className="h-4 w-4" checked={allOnPage} disabled={pageItems.length === 0} onChange={(e) => selectPage(e.target.checked)} />
+            Select all on this page
+          </label>
+          <span className="text-sm text-slate-500">{selected.size} selected</span>
+          {selected.size > 0 && <button type="button" className="btn" onClick={() => setSelected(new Map())}>Clear</button>}
+          <button type="button" className="btn btn-primary" disabled={selected.size === 0} onClick={() => setBatchJobs([...selected.values()])}>
+            Download selected with my account
+          </button>
+          <span className="basis-full text-xs text-slate-500">
+            Makes a script that fetches the selected videos on your computer with your YouTube sign-in and uploads them here.
+          </span>
         </div>
       )}
       <div role="tabpanel" aria-live={anyActive ? 'polite' : 'off'}>
@@ -149,7 +183,8 @@ export default function DownloadsPage() {
           <>
             <ul className="space-y-2">
               {list.data.items.map((j) => (
-                <JobRow key={j.id} job={j} busy={act.isPending} onAction={(a) => act.mutate({ id: j.id, a })} onImport={() => setImporting(j)} />
+                <JobRow key={j.id} job={j} busy={act.isPending} onAction={(a) => act.mutate({ id: j.id, a })} onImport={() => setImporting(j)}
+                  selected={selected.has(j.id)} onSelect={selectable && SELECTABLE.includes(j.status) ? (on) => toggle(j, on) : undefined} />
               ))}
               {list.data.items.length === 0 && <li className="p-4 text-sm text-slate-500">Nothing here.</li>}
             </ul>
@@ -157,6 +192,9 @@ export default function DownloadsPage() {
           </>
         )}
       </div>
+      {batchJobs && (
+        <LocalFetchDialog jobs={batchJobs} onClose={() => setBatchJobs(null)} onCreated={() => setSelected(new Map())} />
+      )}
       {importing && <ImportDialog job={importing} importPath={folder.data?.path ?? null} onClose={() => setImporting(null)} />}
     </div>
   );
