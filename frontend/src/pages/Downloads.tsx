@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { endpoints } from '../api/endpoints';
-import type { JobOut, JobStatus, ResolutionCap } from '../api/types';
-import { ErrorNote, PageHeader, Pagination, ProgressBar, ResolutionNote, ResolutionSelect, Spinner, StateBadge, Thumb } from '../components/ui';
+import type { JobDeleteResult, JobOut, JobStatus, ResolutionCap } from '../api/types';
+import { ErrorNote, Modal, PageHeader, Pagination, ProgressBar, ResolutionNote, ResolutionSelect, Spinner, StateBadge, Thumb } from '../components/ui';
 import { extractVideoId, formatBytes, formatEta, formatRelative, formatSpeed } from '../lib/format';
 import { SIGN_IN_ERRORS } from '../lib/ytdlp';
 import { ImportDialog, ImportFolderCard, YouTubeLink } from '../components/ManualImport';
@@ -21,6 +21,39 @@ const TABS: Tab[] = [
 
 /** Downloads that can be fetched with the user's own account by the batch script. */
 const SELECTABLE: JobStatus[] = ['failed', 'cancelled', 'unsupported', 'skipped'];
+/** Downloads that can be deleted from the list (running and completed ones are kept). */
+const DELETABLE: JobStatus[] = ['queued', 'paused', ...SELECTABLE];
+const STATUS_LABEL: Partial<Record<JobStatus, string>> = {
+  queued: 'queued', paused: 'paused', failed: 'failed', cancelled: 'cancelled', unsupported: 'unsupported', skipped: 'skipped',
+};
+
+/** Confirm deleting downloads: either the selected ones or every download with ``status``. */
+function DeleteJobsDialog({ jobs, status, total, onClose, onDone }: {
+  jobs: JobOut[] | null; status: JobStatus; total: number; onClose: () => void; onDone: (r: JobDeleteResult) => void;
+}) {
+  const [exclude, setExclude] = useState(true);
+  const del = useMutation({
+    mutationFn: () => endpoints.deleteJobs(jobs ? { job_ids: jobs.map((j) => j.id), exclude } : { job_ids: [], status, exclude }),
+    onSuccess: onDone,
+  });
+  const n = jobs ? jobs.length : total;
+  const what = jobs ? `${n} selected download${n === 1 ? '' : 's'}` : `all ${n} ${STATUS_LABEL[status] ?? status} download${n === 1 ? '' : 's'}`;
+  return (
+    <Modal title="Delete downloads?" onClose={onClose}
+      footer={<>
+        <button className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn btn-danger" disabled={del.isPending || n === 0} onClick={() => del.mutate()}>Delete {n}</button>
+      </>}>
+      <p>This removes {what} from the list{status === 'queued' || status === 'paused' ? ' and they will not be downloaded' : ''}. Archived files are not touched.</p>
+      <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-1" checked={exclude} onChange={(e) => setExclude(e.target.checked)} />
+        <span>Also keep these videos out of future syncs, as when deleting from the library. You can still request one again with <em>Archive a video by ID or URL</em> above.</span>
+      </label>
+      <p className="text-xs text-slate-500">Downloads that another DownTube user also wants are kept.</p>
+      <ErrorNote error={del.error} />
+    </Modal>
+  );
+}
 
 function JobRow({ job, onAction, onImport, busy, selected, onSelect }: {
   job: JobOut; onAction: (a: 'retry' | 'cancel' | 'pause' | 'resume') => void; onImport: () => void; busy: boolean;
@@ -88,6 +121,8 @@ export default function DownloadsPage() {
   const [importing, setImporting] = useState<JobOut | null>(null);
   const [selected, setSelected] = useState<Map<number, JobOut>>(new Map());
   const [batchJobs, setBatchJobs] = useState<JobOut[] | null>(null);
+  const [deleting, setDeleting] = useState<{ jobs: JobOut[] | null } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const toggle = (j: JobOut, on: boolean) => setSelected((prev) => { const m = new Map(prev); if (on) m.set(j.id, j); else m.delete(j.id); return m; });
   const folder = useQuery({ queryKey: ['imports'], queryFn: endpoints.importFolder, refetchInterval: 30000 });
   const t = TABS.find((x) => x.key === tab)!;
@@ -113,8 +148,9 @@ export default function DownloadsPage() {
     setInputErr(null);
     add.mutate({ video_id: id, max_height: maxH });
   };
-  const selectable = SELECTABLE.includes(status);
-  const pageItems = list.data?.items.filter((j) => SELECTABLE.includes(j.status)) ?? [];
+  const scriptable = SELECTABLE.includes(status);
+  const selectable = DELETABLE.includes(status);
+  const pageItems = list.data?.items.filter((j) => DELETABLE.includes(j.status)) ?? [];
   const allOnPage = pageItems.length > 0 && pageItems.every((j) => selected.has(j.id));
   const selectPage = (on: boolean) => setSelected((prev) => { const m = new Map(prev); for (const j of pageItems) { if (on) m.set(j.id, j); else m.delete(j.id); } return m; });
   const countFor = (x: Tab) => x.counts.reduce((n, k) => n + (counts.data?.[k] ?? 0), 0);
@@ -147,7 +183,7 @@ export default function DownloadsPage() {
       <div role="tablist" aria-label="Download status" className="mb-3 flex flex-wrap gap-1">
         {TABS.map((x) => (
           <button key={x.key} role="tab" aria-selected={tab === x.key} className={`btn ${tab === x.key ? 'btn-primary' : ''}`}
-            onClick={() => { setTab(x.key); setPage(1); setSelected(new Map()); }}>
+            onClick={() => { setTab(x.key); setPage(1); setSelected(new Map()); setNotice(null); }}>
             {x.label} <span className="badge">{countFor(x)}</span>
           </button>
         ))}
@@ -160,20 +196,31 @@ export default function DownloadsPage() {
           </select>
         </div>
       )}
+      {notice && <p role="status" className="mb-2 text-sm text-green-700 dark:text-green-400">{notice}</p>}
       {selectable && (
-        <div className="card mb-2 flex flex-wrap items-center gap-2 p-2" aria-label="Batch download with your account">
+        <div className="card mb-2 flex flex-wrap items-center gap-2 p-2" aria-label="Selected downloads">
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" className="h-4 w-4" checked={allOnPage} disabled={pageItems.length === 0} onChange={(e) => selectPage(e.target.checked)} />
             Select all on this page
           </label>
           <span className="text-sm text-slate-500">{selected.size} selected</span>
           {selected.size > 0 && <button type="button" className="btn" onClick={() => setSelected(new Map())}>Clear</button>}
-          <button type="button" className="btn btn-primary" disabled={selected.size === 0} onClick={() => setBatchJobs([...selected.values()])}>
-            Download selected with my account
+          {scriptable && (
+            <button type="button" className="btn btn-primary" disabled={selected.size === 0} onClick={() => setBatchJobs([...selected.values()])}>
+              Download selected with my account
+            </button>
+          )}
+          <button type="button" className="btn btn-danger" disabled={selected.size === 0} onClick={() => setDeleting({ jobs: [...selected.values()] })}>
+            Delete selected
           </button>
-          <span className="basis-full text-xs text-slate-500">
-            Makes a script that fetches the selected videos on your computer with your YouTube sign-in and uploads them here.
-          </span>
+          <button type="button" className="btn btn-danger" disabled={!list.data?.total} onClick={() => setDeleting({ jobs: null })}>
+            Delete all {list.data?.total ?? 0} {STATUS_LABEL[status]}
+          </button>
+          {scriptable && (
+            <span className="basis-full text-xs text-slate-500">
+              <strong>Download selected with my account</strong> makes a script that fetches the selected videos on your computer with your YouTube sign-in and uploads them here.
+            </span>
+          )}
         </div>
       )}
       <div role="tabpanel" aria-live={anyActive ? 'polite' : 'off'}>
@@ -184,7 +231,7 @@ export default function DownloadsPage() {
             <ul className="space-y-2">
               {list.data.items.map((j) => (
                 <JobRow key={j.id} job={j} busy={act.isPending} onAction={(a) => act.mutate({ id: j.id, a })} onImport={() => setImporting(j)}
-                  selected={selected.has(j.id)} onSelect={selectable && SELECTABLE.includes(j.status) ? (on) => toggle(j, on) : undefined} />
+                  selected={selected.has(j.id)} onSelect={selectable && DELETABLE.includes(j.status) ? (on) => toggle(j, on) : undefined} />
               ))}
               {list.data.items.length === 0 && <li className="p-4 text-sm text-slate-500">Nothing here.</li>}
             </ul>
@@ -192,6 +239,16 @@ export default function DownloadsPage() {
           </>
         )}
       </div>
+      {deleting && (
+        <DeleteJobsDialog jobs={deleting.jobs} status={status} total={list.data?.total ?? 0} onClose={() => setDeleting(null)} onDone={(r) => {
+          setDeleting(null);
+          setSelected(new Map());
+          const kept = Object.keys(r.skipped).length;
+          const reasons = [...new Set(Object.values(r.skipped))].join('; ');
+          setNotice(`Deleted ${r.deleted.length} download${r.deleted.length === 1 ? '' : 's'}${r.excluded ? `; ${r.excluded} video${r.excluded === 1 ? '' : 's'} kept out of future syncs` : ''}.${kept ? ` Kept ${kept} (${reasons}).` : ''}`);
+          refresh();
+        }} />
+      )}
       {batchJobs && (
         <LocalFetchDialog jobs={batchJobs} onClose={() => setBatchJobs(null)} onCreated={() => setSelected(new Map())} />
       )}

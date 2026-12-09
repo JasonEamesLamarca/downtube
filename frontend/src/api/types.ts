@@ -135,6 +135,8 @@ export interface SubscriptionOut {
   /** The channel's own sharing choice; null = the global default. */
   shared: boolean | null;
   shared_effective: boolean;
+  /** The signed-in account's own channel (YouTube has no subscription for it). */
+  own: boolean;
 }
 
 export interface ChannelEstimate {
@@ -194,6 +196,7 @@ export interface MediaFileOut {
   shared: boolean; // effective: visible in the Shared section
   shared_override: boolean | null; // the video's own choice; null = inherit
   shared_origin: ShareOrigin;
+  tags: string[];
 }
 
 export interface SharingUpdate { shared: boolean | null }
@@ -217,7 +220,11 @@ export interface SharedVideoOut {
   is_hdr: boolean;
   created_at: string;
   published_at: string | null;
+  tags: string[];
 }
+
+export interface TagOut { name: string; count: number }
+export interface TagsOut { video_id: string; tags: string[] }
 
 export interface UserOut {
   id: number;
@@ -279,6 +286,9 @@ export interface JobOut {
 }
 
 export type JobCounts = Record<JobStatus, number>;
+
+export interface JobDeleteRequest { job_ids: number[]; status?: JobStatus; exclude: boolean }
+export interface JobDeleteResult { deleted: number[]; excluded: number; skipped: Record<string, string> }
 
 export interface SettingsOut {
   archive_root: string;

@@ -5,6 +5,7 @@ import { endpoints } from '../api/endpoints';
 import type { DeleteVideoResult, MediaFileOut, PurgeVideoResult } from '../api/types';
 import { useMe } from '../auth';
 import { ManagePermissionNote } from '../components/ManagePermission';
+import { TagChips, TagEditor, TagFilter } from '../components/Tags';
 import { Drawer, ErrorNote, Modal, PageHeader, Pagination, Spinner, Thumb, useDebounced } from '../components/ui';
 import { formatBytes, formatDate, formatDuration, heightLabel } from '../lib/format';
 
@@ -86,6 +87,7 @@ export default function LibraryPage() {
   const [sort, setSort] = useState('published');
   const [order, setOrder] = useState('desc');
   const [sharedFilter, setSharedFilter] = useState('');
+  const [tag, setTag] = useState('');
   const [view, setView] = useState<'grid' | 'list'>('grid');
   const [page, setPage] = useState(1);
   const [selected, setSel] = useState<MediaFileOut | null>(null);
@@ -94,11 +96,20 @@ export default function LibraryPage() {
   const qc = useQueryClient();
   const q = useDebounced(search);
   const list = useQuery({
-    queryKey: ['library', q, channel, sort, order, sharedFilter, page],
-    queryFn: () => endpoints.library({ q, channel_id: channel, sort, order, shared: sharedFilter || undefined, page, page_size: 24 }),
+    queryKey: ['library', q, channel, sort, order, sharedFilter, tag, page],
+    queryFn: () => endpoints.library({ q, channel_id: channel, sort, order, shared: sharedFilter || undefined, tag: tag || undefined, page, page_size: 24 }),
     placeholderData: (p) => p,
   });
   const channels = useQuery({ queryKey: ['library-channels'], queryFn: endpoints.libraryChannels, staleTime: 60_000 });
+  const tags = useQuery({ queryKey: ['library-tags'], queryFn: endpoints.libraryTags, staleTime: 30_000 });
+  const pickTag = (t: string) => { setTag(t); setPage(1); };
+  const retag = useMutation({
+    mutationFn: ({ id, tags: names }: { id: string; tags: string[] }) => endpoints.setVideoTags(id, names),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['library'] });
+      for (const k of ['library-tags', 'tags', 'shared', 'shared-tags']) qc.invalidateQueries({ queryKey: [k] });
+    },
+  });
   const share = useMutation({
     mutationFn: ({ id, shared }: { id: string; shared: boolean | null }) => endpoints.setVideoSharing(id, { shared }),
     onSuccess: async () => {
@@ -125,6 +136,7 @@ export default function LibraryPage() {
           <option value="">All channels</option>
           {(channels.data ?? []).map((c) => <option key={c.channel_id} value={c.channel_id}>{c.title} ({c.count})</option>)}
         </select>
+        <TagFilter id="lib-tag" value={tag} onChange={pickTag} tags={tags.data} />
         <label className="sr-only" htmlFor="lib-sort">Sort by</label>
         <select id="lib-sort" className="input" value={sort} onChange={(e) => setSort(e.target.value)}>
           <option value="published">Release date</option><option value="downloaded">Date downloaded</option><option value="title">Title</option><option value="size">Size</option><option value="height">Resolution</option>
@@ -155,6 +167,7 @@ export default function LibraryPage() {
                   <p className="text-xs text-slate-500">{heightLabel(Math.min(m.width, m.height))}{m.is_hdr ? ' HDR' : ''} · {m.vcodec ?? '?'} · {m.container} · {formatBytes(m.size_bytes)}</p>
                   <p className="text-xs text-slate-500"><span title="Released on YouTube">Released {formatDate(m.published_at)}</span> · <span title="Archived by DownTube">archived {formatDate(m.created_at)}</span></p>
                   <p className="truncate text-xs text-slate-400" title={m.rel_path}>{m.rel_path}</p>
+                  <TagChips tags={m.tags} onPick={pickTag} />
                 </div>
                 <div className={`flex gap-1 ${view === 'grid' ? 'mt-2' : 'shrink-0'}`}>
                   <a className="btn px-2" href={m.url} target="_blank" rel="noreferrer" aria-label={`Open ${m.title ?? m.video_id} on YouTube`}><ExternalLink size={14} /></a>
@@ -188,6 +201,7 @@ export default function LibraryPage() {
           </dl>
           <div className="mt-3"><SharingSelect item={sel} disabled={share.isPending} onChange={(shared) => share.mutate({ id: sel.video_id, shared })} /></div>
           <ErrorNote error={share.error} />
+          <div className="mt-3"><TagEditor tags={sel.tags} saving={retag.isPending} error={retag.error} onSave={(names) => retag.mutate({ id: sel.video_id, tags: names })} /></div>
           <div className="mt-3 flex flex-wrap gap-2">
             <a className="btn" href={sel.url} target="_blank" rel="noreferrer">Open on YouTube</a>
             <button className="btn btn-danger" onClick={() => setToDelete(sel)}><Trash2 size={14} aria-hidden /> Delete…</button>
@@ -203,6 +217,7 @@ export default function LibraryPage() {
           setNotice(`${parts.join(' and ')}. ${r.warnings.join(' ')}`.trim());
           qc.invalidateQueries({ queryKey: ['library'] });
           qc.invalidateQueries({ queryKey: ['library-channels'] });
+          qc.invalidateQueries({ queryKey: ['library-tags'] });
           qc.invalidateQueries({ queryKey: ['dashboard'] });
         }} />
       )}

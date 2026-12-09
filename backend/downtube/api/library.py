@@ -12,6 +12,7 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from downtube import tags as tagging
 from downtube.api.views import PageParams, user_video_ids, video_states
 from downtube.api.youtube_write import call_youtube, ensure_manage_permission
 from downtube.auth.audit import audit
@@ -30,10 +31,12 @@ from downtube.models import (
     GoogleAccount,
     JobStatus,
     MediaFile,
+    Tag,
     User,
     Video,
     VideoExclusion,
     VideoSource,
+    VideoTag,
 )
 from downtube.schemas import (
     DeleteVideoRequest,
@@ -45,6 +48,9 @@ from downtube.schemas import (
     ReleaseDateResult,
     SharingUpdate,
     SidecarResult,
+    TagOut,
+    TagsOut,
+    TagsUpdate,
 )
 from downtube.sharing import effective, share_default, shared_expr
 from downtube.storage import paths
@@ -102,10 +108,59 @@ def library_channels(user: User = Depends(current_user), db: Session = Depends(r
     return sorted(out, key=lambda c: (c.title.casefold(), c.channel_id))
 
 
+def tag_counts(db: Session, base_where: list) -> list[TagOut]:  # type: ignore[type-arg]
+    """Tags used by the videos matching ``base_where`` (over MediaFile/Video/Channel), with counts."""
+    rows = db.execute(
+        select(Tag.name, func.count(func.distinct(VideoTag.video_id)))
+        .join(VideoTag, VideoTag.tag_id == Tag.id)
+        .join(Video, Video.id == VideoTag.video_id)
+        .join(MediaFile, MediaFile.video_id == Video.id)
+        .outerjoin(Channel, Channel.id == Video.channel_id)
+        .where(MediaFile.is_current.is_(True), *base_where)
+        .group_by(Tag.id)
+    ).all()
+    return sorted((TagOut(name=n, count=c) for n, c in rows), key=lambda t: t.name.casefold())
+
+
+@router.get("/tags", response_model=list[TagOut])
+def all_tags(_: User = Depends(current_user), db: Session = Depends(request_db)) -> list[TagOut]:
+    """Every tag with the number of videos carrying it (suggestions when tagging)."""
+    rows = db.execute(
+        select(Tag.name, func.count(VideoTag.video_id)).join(VideoTag, VideoTag.tag_id == Tag.id).group_by(Tag.id)
+    ).all()
+    return sorted((TagOut(name=n, count=c) for n, c in rows), key=lambda t: t.name.casefold())
+
+
+@router.get("/library/tags", response_model=list[TagOut])
+def library_tags(user: User = Depends(current_user), db: Session = Depends(request_db)) -> list[TagOut]:
+    """Tags on the user's archived videos (for the tag filter)."""
+    return tag_counts(db, [MediaFile.video_id.in_(user_video_ids(user.id))])
+
+
+def update_tags(video_id: str, body: TagsUpdate, user: User, request: Request, action: str) -> TagsOut:
+    """Replace a video's tags (the caller has checked the user may)."""
+    with write_session() as w:
+        try:
+            names = tagging.set_video_tags(w, video_id, body.tags, user.id)
+        except tagging.TagError as e:
+            raise ApiError(422, "invalid_tag", str(e)) from e
+        audit(w, action, user.id, {"video_id": video_id, "tags": names}, client_ip(request))
+    return TagsOut(video_id=video_id, tags=names)
+
+
+@router.put("/library/{video_id}/tags", response_model=TagsOut)
+def set_tags(video_id: str, body: TagsUpdate, request: Request, user: User = Depends(current_user)) -> TagsOut:
+    """Replace the tags of a video in your library. Tags are shared: everyone sees the same tags."""
+    with read_session() as s:
+        _current_for_user(s, user, video_id)
+    return update_tags(video_id, body, user, request, "library.tags")
+
+
 @router.get("/library", response_model=Page[MediaFileOut])
 def library(
     q: str | None = None,
     channel_id: str | None = None,
+    tag: str | None = None,
     # "date" is the pre-0.5 name of "published" (release date), kept for compatibility.
     sort: Literal["published", "downloaded", "date", "title", "size", "height"] = "published",
     order: Literal["asc", "desc"] = "desc",
@@ -130,6 +185,8 @@ def library(
         )
     if channel_id:
         base = base.where(Video.channel_id == channel_id)
+    if tag:
+        base = base.where(tagging.has_tag(tag))
     key = {
         "published": Video.published_at,
         "date": Video.published_at,
@@ -146,6 +203,7 @@ def library(
         .limit(pp.page_size)
     ).all()
     states = video_states(db, user.id, [mf.video_id for mf, _, _ in rows])
+    tag_map = tagging.tags_for(db, [mf.video_id for mf, _, _ in rows])
     items = []
     for mf, v, ch_shared in rows:
         is_shared, origin = effective(v.shared, ch_shared, default)
@@ -177,6 +235,7 @@ def library(
                 shared=is_shared,
                 shared_override=v.shared,
                 shared_origin=origin,
+                tags=tag_map[v.id],
             )
         )
     return Page[MediaFileOut](items=items, total=total, page=pp.page, page_size=pp.page_size)
@@ -413,8 +472,10 @@ def purge_video(
             "media_files": _count(w.execute(sa_delete(MediaFile).where(MediaFile.video_id == video_id))),
             "sources": _count(w.execute(sa_delete(VideoSource).where(VideoSource.video_id == video_id))),
             "exclusions": _count(w.execute(sa_delete(VideoExclusion).where(VideoExclusion.video_id == video_id))),
+            "tags": _count(w.execute(sa_delete(VideoTag).where(VideoTag.video_id == video_id))),
         }
         w.execute(sa_delete(Video).where(Video.id == video_id))
+        tagging.drop_unused(w)
         if liked and not body.remove_like:
             warnings.append("the video is still liked on YouTube; the next likes sync will download it again")
         audit(

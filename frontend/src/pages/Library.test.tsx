@@ -1,5 +1,5 @@
 import { http, HttpResponse } from 'msw';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { MediaFileOut } from '../api/types';
@@ -12,7 +12,7 @@ const item = (over: Partial<MediaFileOut> = {}): MediaFileOut => ({
   url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', rel_path: 'Chan/x.mp4', container: 'mp4', width: 1920, height: 1080,
   fps: 30, vcodec: 'avc1', acodec: 'mp4a', duration_s: 60, size_bytes: 1000, is_hdr: false, source_format_id: '137+140',
   max_height_requested: 2160, created_at: '2026-01-01T00:00:00Z', published_at: '2025-06-15T12:00:00Z', sources: ['like'],
-  shared: false, shared_override: null, shared_origin: 'default', ...over,
+  shared: false, shared_override: null, shared_origin: 'default', tags: [], ...over,
 });
 
 const channels = http.get('/api/library/channels', () => HttpResponse.json([
@@ -162,5 +162,35 @@ describe('LibraryPage permanent delete', () => {
     renderPage(<LibraryPage />, { ...ME, role: 'member', is_admin: false });
     await userEvent.click(await screen.findByRole('button', { name: 'Delete Liked Video' }));
     expect(screen.queryByLabelText(/Delete permanently/)).not.toBeInTheDocument();
+  });
+
+  it('edits tags in the details panel and filters by tag', async () => {
+    const puts: unknown[] = [];
+    const queries: string[] = [];
+    let tags: string[] = ['Music'];
+    server.use(
+      channels,
+      http.get('/api/library/tags', () => HttpResponse.json([{ name: 'Music', count: 1 }])),
+      http.get('/api/library', ({ request }) => {
+        queries.push(new URL(request.url).search);
+        return HttpResponse.json({ items: [item({ tags })], total: 1, page: 1, page_size: 24 });
+      }),
+      http.put('/api/library/dQw4w9WgXcQ/tags', async ({ request }) => {
+        const body = (await request.json()) as { tags: string[] };
+        puts.push(body);
+        tags = body.tags;
+        return HttpResponse.json({ video_id: 'dQw4w9WgXcQ', tags });
+      }),
+    );
+    renderPage(<LibraryPage />, ME);
+    await userEvent.click(await screen.findByRole('button', { name: 'Details for Liked Video' }));
+    const drawer = await screen.findByRole('dialog');
+    await userEvent.type(within(drawer).getByPlaceholderText('Add a tag and press Enter'), 'Live set{Enter}');
+    await waitFor(() => expect(puts).toEqual([{ tags: ['Music', 'Live set'] }]));
+    await userEvent.click(await within(drawer).findByRole('button', { name: 'Remove tag Music' }));
+    await waitFor(() => expect(puts[1]).toEqual({ tags: ['Live set'] }));
+    await userEvent.click(within(drawer).getByRole('button', { name: /close/i }));
+    await userEvent.selectOptions(screen.getByLabelText('Tag'), 'Music');
+    await waitFor(() => expect(queries.at(-1)).toContain('tag=Music'));
   });
 });

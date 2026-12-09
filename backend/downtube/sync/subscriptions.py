@@ -1,4 +1,8 @@
-"""Subscriptions sync: mirror subscriptions.list and enrich channels via channels.list (batches of 50)."""
+"""Subscriptions sync: mirror subscriptions.list and enrich channels via channels.list (batches of 50).
+
+The account's own channel (``channels.list?mine=true``) is listed too, flagged ``own``: YouTube does
+not let you subscribe to it, but it can be archived like any subscription.
+"""
 
 from __future__ import annotations
 
@@ -10,7 +14,7 @@ from downtube.auth.tokens import AuthRevoked
 from downtube.db import write_session
 from downtube.models import Channel, Subscription, SyncStatus
 from downtube.sync import common
-from downtube.youtube.client import QuotaExceeded, YouTubeClient, client_for_user
+from downtube.youtube.client import QuotaExceeded, YouTubeClient, YouTubeError, client_for_user
 from downtube.youtube.parse import best_thumbnail
 
 log = logging.getLogger("downtube.sync.subscriptions")
@@ -71,14 +75,44 @@ def sync_subscriptions(
                     seen += 1
             if token is None:
                 break
+        own_ids: set[str] = set()
+        try:
+            mine: list[dict] | None = yt.my_channels()
+        except YouTubeError as e:  # the subscriptions themselves synced fine; keep the own channel as it was
+            log.warning("could not list the account's own channel: %s", e)
+            mine = None
+            with write_session() as s:
+                own_ids = set(
+                    s.scalars(
+                        select(Subscription.channel_id).where(
+                            Subscription.user_id == user_id, Subscription.own.is_(True)
+                        )
+                    )
+                )
+        with write_session() as s:
+            for item in mine or []:
+                cid = item.get("id")
+                if not cid:
+                    continue
+                ch = common.upsert_channel_stub(s, cid, (item.get("snippet") or {}).get("title"))
+                apply_channel_resource(ch, item)
+                sub = s.scalar(
+                    select(Subscription).where(Subscription.user_id == user_id, Subscription.channel_id == cid)
+                )
+                if sub is None:  # not counted in items_seen/items_new: those are subscriptions
+                    s.add(Subscription(user_id=user_id, channel_id=cid, own=True))
+                else:
+                    sub.active, sub.own = True, True
+                    sub.last_seen_at = common.now()
+                own_ids.add(cid)
         with write_session() as s:  # unsubscribed upstream -> inactive (rules/archives untouched)
-            keep = set(channel_ids)
-            for sub in s.scalars(
-                select(Subscription).where(Subscription.user_id == user_id, Subscription.active.is_(True))
-            ):
-                if sub.channel_id not in keep:
+            keep = set(channel_ids) | own_ids
+            for sub in s.scalars(select(Subscription).where(Subscription.user_id == user_id)):
+                if sub.own and sub.channel_id not in own_ids:
+                    sub.own = False
+                if sub.active and sub.channel_id not in keep:
                     sub.active = False
-        unique = list(dict.fromkeys(channel_ids))
+        unique = [c for c in dict.fromkeys(channel_ids) if c not in own_ids]
         for i in range(0, len(unique), 50):
             chunk = unique[i : i + 50]
             by_id = {c["id"]: c for c in yt.channels(chunk)}

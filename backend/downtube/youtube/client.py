@@ -167,6 +167,19 @@ class YouTubeClient:
         items = data.get("items", [])
         return items[0]["id"] if items else None
 
+    def my_channels(self) -> list[dict]:
+        """The channel(s) of the authorised account (``channels.list?mine=true``), with the same
+        parts as :meth:`channels`. Only the channel chosen at sign-in is returned: other brand
+        channels the Google account manages need their own sign-in."""
+        params = {
+            "part": "snippet,contentDetails,statistics",
+            "mine": "true",
+            "maxResults": 50,
+            "fields": f"items(id,snippet(title,description,customUrl,{_THUMBS}),"
+            "contentDetails(relatedPlaylists(uploads)),statistics(videoCount))",
+        }
+        return self._get("channels", params).get("items", [])
+
     def liked_videos(self, page_token: str | None = None) -> tuple[list[dict], str | None]:
         params = {"part": VIDEO_PARTS, "myRating": "like", "maxResults": 50, "fields": VIDEO_FIELDS}
         if page_token:

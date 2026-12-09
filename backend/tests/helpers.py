@@ -145,7 +145,7 @@ class FakeYouTube:
         self.channel_items: dict[str, dict] = {}
         self.playlists: dict[str, list[list[str]]] = {}  # playlist id -> pages of video ids
         self.placeholders: dict[str, str] = {}  # video id -> placeholder title in playlist
-        self.my_channel = "UCmine"
+        self.my_channel: str | None = "UCmine"
         self.fail: list[httpx.Response] = []  # consumed first, one per request
         self.fail_when = None  # optional callable(path, params) -> Response | None
         self.calls: list[tuple[str, dict]] = []
@@ -225,7 +225,10 @@ class FakeYouTube:
             return paged(self.subscriptions or [[]], lambda x: x)
         if path == "channels":
             if q.get("mine") == "true":
-                return httpx.Response(200, json={"items": [{"id": self.my_channel}]})
+                if self.my_channel is None:
+                    return httpx.Response(200, json={})  # an account without a channel
+                item = self.channel_items.get(self.my_channel, {"id": self.my_channel})
+                return httpx.Response(200, json={"items": [item]})
             ids = q.get("id", "").split(",")
             return httpx.Response(200, json={"items": [self.channel_items[i] for i in ids if i in self.channel_items]})
         if path == "playlistItems":

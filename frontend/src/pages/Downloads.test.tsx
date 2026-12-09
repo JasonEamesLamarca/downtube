@@ -177,4 +177,36 @@ describe('DownloadsPage', () => {
     await user.click(screen.getByRole('button', { name: 'Revoke script 5' }));
     await waitFor(() => expect(revoked).toBe('5'));
   });
+
+  it('deletes the selected downloads, or every download in the tab', async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      http.get('/api/downloads/counts', () => HttpResponse.json(counts)),
+      http.get('/api/imports', () => HttpResponse.json(folder)),
+      http.get('/api/downloads', ({ request }) => {
+        const status = new URL(request.url).searchParams.get('status');
+        const items = status === 'queued' ? [job({ id: 3, status: 'queued', title: 'Waiting A' }), job({ id: 4, status: 'queued', title: 'Waiting B' })] : [];
+        return HttpResponse.json({ items, total: items.length, page: 1, page_size: 25 });
+      }),
+      http.post('/api/downloads/delete', async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({ deleted: [3], excluded: 1, skipped: {} });
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage(<DownloadsPage />);
+    await user.click(await screen.findByRole('tab', { name: /queued/i }));
+    await user.click(await screen.findByLabelText('Select Waiting A'));
+    // the account script is only for failed/cancelled/other downloads
+    expect(screen.queryByRole('button', { name: 'Download selected with my account' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Delete selected' }));
+    await user.click(screen.getByRole('button', { name: 'Delete 1' }));
+    await waitFor(() => expect(bodies).toEqual([{ job_ids: [3], exclude: true }]));
+    expect(await screen.findByText(/Deleted 1 download; 1 video kept out of future syncs/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Delete all 2 queued' }));
+    await user.click(screen.getByLabelText(/Also keep these videos out of future syncs/));
+    await user.click(screen.getByRole('button', { name: 'Delete 2' }));
+    await waitFor(() => expect(bodies[1]).toEqual({ job_ids: [], status: 'queued', exclude: false }));
+  });
 });
