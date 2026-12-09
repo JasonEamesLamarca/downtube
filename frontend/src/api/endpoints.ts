@@ -28,6 +28,7 @@ export const endpoints = {
   downloadVolume: () => api<T.DownloadVolume>('/downloads/volume'),
   botCheckRetryNow: () => api<{ resumed: boolean }>('/downloads/bot-check/retry-now', { method: 'POST' }),
   enqueue: (b: T.ManualEnqueueRequest) => api<T.JobOut>('/downloads', { method: 'POST', body: b }),
+  deleteJobs: (b: T.JobDeleteRequest) => api<T.JobDeleteResult>('/downloads/delete', { method: 'POST', body: b }),
   jobAction: (id: number, a: 'retry' | 'cancel' | 'pause' | 'resume') =>
     api<T.JobOut>(`/downloads/${id}/${a}`, { method: 'POST' }),
   library: (q: Q) => api<T.Page<T.MediaFileOut>>('/library', { query: q }),
@@ -40,6 +41,14 @@ export const endpoints = {
     api<T.SharingUpdate>(`/library/${id}/sharing`, { method: 'PUT', body: b }),
   shared: (q: Q) => api<T.Page<T.SharedVideoOut>>('/shared', { query: q }),
   sharedChannels: () => api<T.LibraryChannelOut[]>('/shared/channels'),
+  sharedTags: () => api<T.TagOut[]>('/shared/tags'),
+  adminSetSharing: (id: string, b: T.SharingUpdate) =>
+    api<T.SharingUpdate>(`/shared/${id}/sharing`, { method: 'PUT', body: b }),
+  adminSetTags: (id: string, tags: string[]) => api<T.TagsOut>(`/shared/${id}/tags`, { method: 'PUT', body: { tags } }),
+  adminDeleteShared: (id: string) => api<T.DeleteVideoResult>(`/shared/${id}/delete`, { method: 'POST' }),
+  tags: () => api<T.TagOut[]>('/tags'),
+  libraryTags: () => api<T.TagOut[]>('/library/tags'),
+  setVideoTags: (id: string, tags: string[]) => api<T.TagsOut>(`/library/${id}/tags`, { method: 'PUT', body: { tags } }),
   users: () => api<T.UserOut[]>('/users'),
   usersSummary: () => api<T.UsersSummary>('/users/summary'),
   setUserStatus: (id: number, status: 'active' | 'blocked') =>

@@ -103,6 +103,7 @@ def _sub_out(sub: Subscription, ch: Channel, rule: ChannelRule | None, c: dict[s
         url=f"https://www.youtube.com/channel/{ch.id}",
         video_count=ch.video_count,
         subscribed=sub.active,
+        own=sub.own,
         rule=_rule_out(rule),
         sync_status=(rule.sync_status.value if rule else "idle"),  # type: ignore[arg-type]
         last_sync_at=rule.last_sync_at if rule else None,
@@ -282,6 +283,8 @@ def unsubscribe(
     Videos already archived stay in the library.
     """
     sub, _, _ = _get_sub(db, user, channel_id)
+    if sub.own:
+        raise ApiError(409, "own_channel", "this is your own channel; there is no subscription to remove")
     if not sub.active:
         raise ApiError(409, "not_subscribed", "you are no longer subscribed to this channel")
 

@@ -200,7 +200,7 @@ def test_purge_video_removes_files_and_every_record(client, env):
         r = client.post("/api/library/vidpurge0001/purge", headers=admin)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["records"] == {"jobs": 1, "media_files": 1, "sources": 2, "exclusions": 1}
+    assert body["records"] == {"jobs": 1, "media_files": 1, "sources": 2, "exclusions": 1, "tags": 0}
     assert len(body["deleted_files"]) == 3 and not f.exists() and not f.with_suffix(".nfo").exists()
     assert "still liked" in body["warnings"][0]
     with read_session() as s:

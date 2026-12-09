@@ -222,7 +222,7 @@ Finalization: copy/move from temp to `<final>.downtube-partial` in the target di
 | PATCH `/subscriptions/{channel_id}/rule` | `ChannelRulePatch` → `SubscriptionOut` (409 `confirmation_required` + `ChannelEstimate` in message details when large) |
 | POST `/subscriptions/bulk` | `BulkRuleRequest` → `BulkResult` |
 | POST `/subscriptions/{channel_id}/sync` | → `SyncRunOut` (202) |
-| POST `/subscriptions/{channel_id}/unsubscribe` | → `SubscriptionOut`. Unsubscribes on YouTube (1 + 50 quota units), sets the rule to off, cancels queued jobs; archives kept. 403 `manage_permission_required`, 409 `not_subscribed` |
+| POST `/subscriptions/{channel_id}/unsubscribe` | → `SubscriptionOut`. Unsubscribes on YouTube (1 + 50 quota units), sets the rule to off, cancels queued jobs; archives kept. 403 `manage_permission_required`, 409 `not_subscribed` / `own_channel` |
 | POST `/subscriptions/{channel_id}/delete` | → `SubscriptionDeleteResult`. Only for channels you are no longer subscribed to (409 `still_subscribed`): removes the subscription row, switches the channel rule off (kept, with its settings) and cancels its queued jobs; videos, sources and files are untouched. A later subscriptions sync that finds the channel again re-creates the row and the archived videos count again (by `Video.channel_id`) |
 | GET `/likes?q=&state=&page=&page_size=` | → `Page[VideoOut]` |
 | POST `/likes/sync` | `LikesSyncRequest` → `SyncRunOut` (202) |
@@ -231,17 +231,25 @@ Finalization: copy/move from temp to `<final>.downtube-partial` in the target di
 | GET `/downloads/counts` | → `JobCounts` |
 | POST `/downloads` | `ManualEnqueueRequest` → `JobOut` |
 | POST `/downloads/{id}/retry|cancel|pause|resume` | → `JobOut` |
+| POST `/downloads/delete` | `JobDeleteRequest` (`job_ids` **or** `status`; `exclude` default true) → `JobDeleteResult` (`deleted`, `excluded`, `skipped` {job id: reason}). Deletes queued, paused, failed, cancelled, unsupported and skipped jobs of videos in the user's library; running and completed jobs, and jobs of videos another user still wants (active, eligible, not excluded source), are skipped. With `exclude`, videos without a current file get a `video_exclusions` row (reason `deleted_download`). 422 `invalid_request` when both or neither are given |
 | PUT `/downloads/{id}/import?filename=` | raw file body → `JobOut` (completed). Validates (ffprobe container, duration ±2 %, embedded video ID, ≤ job cap) and archives the file; 404, 409 `already_archived` / `job_running`, 422 `invalid_file` / `wrong_video` / `duration_mismatch` / `too_large` / `unsupported_container` / `empty_upload`, 507 `disk_space` |
 | GET `/imports` | → `ImportFolderOut` (files waiting in `<archive_root>/.import`, last problem per file) |
 | POST `/imports/scan` | → `ImportFolderOut` (imports every stable file named `…[VIDEOID].ext`; also runs every 5 min) |
 | GET `/library?q=&channel_id=&sort=published|downloaded|title|size|height&order=&page=&page_size=` | → `Page[MediaFileOut]` (default `published` desc = release date; `date` = alias of `published`; unknown values last) |
 | POST `/library/release-dates` | → `ReleaseDateResult`: fills missing `Video.published_at` (videos.list, then the `date` tag in the archived file); also runs at startup + 300 s and daily 04:45 UTC |
 | GET `/library/channels` | → `list[LibraryChannelOut]` (`channel_id`, `title`, `count`): every channel with a current archive for the user, sorted by title |
-| POST `/library/{video_id}/purge` (admin) | `DeleteVideoRequest` (`remove_like` default false) → `PurgeVideoResult`: deletes all files and the `videos` row plus every `download_jobs`, `media_files`, `video_sources`, `video_exclusions` row of the video (all users). 404, 409 `job_running`, 403 `manage_permission_required` |
+| POST `/library/{video_id}/purge` (admin) | `DeleteVideoRequest` (`remove_like` default false) → `PurgeVideoResult`: deletes all files and the `videos` row plus every `download_jobs`, `media_files`, `video_sources`, `video_exclusions`, `video_tags` row of the video (all users). 404, 409 `job_running`, 403 `manage_permission_required` |
 | PUT `/library/{video_id}/sharing` | `SharingUpdate` (`{"shared": true|false|null}`) → `SharingUpdate`; 404 if the video is not in the user's library. `MediaFileOut` carries `shared`, `shared_override`, `shared_origin`; `GET /library?shared=true|false` filters |
 | PUT `/subscriptions/{channel_id}/sharing` | `SharingUpdate` → `SubscriptionOut` (`shared` = channel choice, `shared_effective`) |
-| GET `/shared?q=&channel_id=&sort=published|downloaded|title|duration&order=&page=&page_size=` (members + active viewers) | → `Page[SharedVideoOut]` (no paths, no sources) |
+| GET `/shared?q=&channel_id=&tag=&sort=published|downloaded|title|duration&order=&page=&page_size=` (members + active viewers) | → `Page[SharedVideoOut]` (no paths, no sources; `tags`) |
 | GET `/shared/channels` | → `list[LibraryChannelOut]` of shared videos |
+| GET `/shared/tags` | → `list[TagOut]` used by shared videos |
+| PUT `/shared/{video_id}/sharing` (admin) | `SharingUpdate` → `SharingUpdate` for any archived video (404 without a current file) |
+| PUT `/shared/{video_id}/tags` (admin) | `TagsUpdate` → `TagsOut` for any archived video |
+| POST `/shared/{video_id}/delete` (admin) | → `DeleteVideoResult`: deletes the files like `/library/{id}/delete`, cancels active jobs and adds a `video_exclusions` row (reason `deleted_by_admin`) for **every** user with a source for the video; likes are not touched. 404, 409 `job_running` |
+| GET `/tags` (members) | → `list[TagOut]`: every tag with its video count |
+| GET `/library/tags` | → `list[TagOut]` used by the user's archived videos; `GET /library?tag=` filters (case-insensitive), `MediaFileOut.tags` |
+| PUT `/library/{video_id}/tags` | `TagsUpdate` (`{"tags": [...]}`, ≤ 20) → `TagsOut`. Replaces the video's tags; names are trimmed, inner whitespace collapsed, ≤ 50 chars, no control characters, unique ignoring case (the first spelling is kept); unused tags are deleted. Tags are global (`tags`, `video_tags`). 404 if not in the user's library, 422 `invalid_tag` |
 | GET `/shared/{video_id}/stream` · `/shared/{video_id}/thumbnail` | like the library ones, 404 unless the video is shared |
 | GET `/users` (admin) | → `list[UserOut]` (pending first) |
 | GET `/users/summary` (admin) | → `UsersSummary` (`pending`: sign-ups waiting for approval; the UI polls it every minute) |

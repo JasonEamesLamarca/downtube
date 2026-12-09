@@ -187,6 +187,7 @@ export default function SubscriptionsPage() {
         <button className="btn" onClick={() => syncAll.mutate()} disabled={syncAll.isPending}>Refresh subscriptions</button>
       </PageHeader>
       <ResolutionNote />
+      <p className="mt-1 text-xs text-slate-500">Your own channel (the one your YouTube sign-in uses) is listed too, marked <em>Your channel</em>, so you can archive it like a subscription. Use <strong>Refresh subscriptions</strong> to add it.</p>
       <div className="my-3 flex flex-wrap gap-2">
         <label className="sr-only" htmlFor="sub-q">Search channels</label>
         <input id="sub-q" type="search" placeholder="Search channels" className="input min-w-[12rem] flex-1" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
@@ -257,6 +258,7 @@ export default function SubscriptionsPage() {
                   <div className="min-w-0 flex-1 basis-56">
                     <p className="flex items-center gap-2 font-medium">
                       <span className="truncate">{c.title}</span>
+                      {c.own && <span className="rounded-sm bg-blue-100 px-1.5 text-xs font-normal text-blue-800 dark:bg-blue-900 dark:text-blue-100" title="The channel of your signed-in YouTube account">Your channel</span>}
                       {!c.subscribed && <span className="rounded-sm bg-slate-200 px-1.5 text-xs font-normal text-slate-700 dark:bg-slate-700 dark:text-slate-200">Unsubscribed</span>}
                       <a href={c.url} target="_blank" rel="noreferrer" aria-label={`Open ${c.title} on YouTube`}><ExternalLink size={14} /></a>
                     </p>
@@ -282,7 +284,7 @@ export default function SubscriptionsPage() {
                     </select>
                     <button className="btn" onClick={() => setFiltersFor(c)} aria-label={`Filters for ${c.title}`}>Filters</button>
                     <button className="btn" disabled={syncOne.isPending} onClick={() => syncOne.mutate(c.channel_id)} aria-label={`Sync ${c.title} now`}>Sync now</button>
-                    {c.subscribed
+                    {c.own && c.subscribed ? null : c.subscribed
                       ? <button className="btn btn-danger" onClick={() => setUnsubFor(c)} aria-label={`Unsubscribe from ${c.title}`}>Unsubscribe</button>
                       : <button className="btn btn-danger" onClick={() => setDeleteFor(c)} aria-label={`Delete ${c.title}`}><Trash2 size={14} aria-hidden /> Delete</button>}
                   </div>

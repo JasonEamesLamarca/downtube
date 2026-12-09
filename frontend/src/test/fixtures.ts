@@ -5,7 +5,7 @@ export const sub = (over: Partial<SubscriptionOut> = {}): SubscriptionOut => ({
   url: 'https://www.youtube.com/channel/UC1', video_count: 120, subscribed: true,
   rule: { mode: 'off', paused: false, max_height: null, include_shorts: true, include_live: true, published_after: null, max_duration_s: null, activated_at: null, backfill_completed_at: null },
   sync_status: 'idle', last_sync_at: null, last_success_at: null, last_error: null,
-  archived_count: 3, queued_count: 1, downloading_count: 0, failed_count: 0, shared: null, shared_effective: false, ...over,
+  archived_count: 3, queued_count: 1, downloading_count: 0, failed_count: 0, shared: null, shared_effective: false, own: false, ...over,
 });
 
 export const job = (over: Partial<JobOut> = {}): JobOut => ({

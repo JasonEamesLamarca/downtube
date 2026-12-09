@@ -229,6 +229,9 @@ class Subscription(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     channel_id: Mapped[str] = mapped_column(ForeignKey("channels.id"), index=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)  # False once unsubscribed upstream
+    # The signed-in account's own channel (YouTube does not let you subscribe to it). Listed with
+    # the subscriptions so it can be archived the same way; "active" while the account owns it.
+    own: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     first_seen_at: Mapped[datetime] = mapped_column(default=utcnow)
     last_seen_at: Mapped[datetime] = mapped_column(default=utcnow)
 
@@ -328,6 +331,30 @@ class VideoExclusion(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     video_id: Mapped[str] = mapped_column(ForeignKey("videos.id"), primary_key=True)
     reason: Mapped[str] = mapped_column(String(32), default="deleted")
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class Tag(Base):
+    """A label for videos. Tags are shared by everyone: the Library and the Shared section filter on them.
+
+    ``name`` keeps the spelling it was created with; ``name_key`` (casefolded) makes names unique
+    regardless of case.
+    """
+
+    __tablename__ = "tags"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(50))
+    name_key: Mapped[str] = mapped_column(String(50), unique=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class VideoTag(Base):
+    __tablename__ = "video_tags"
+
+    video_id: Mapped[str] = mapped_column(ForeignKey("videos.id", ondelete="CASCADE"), primary_key=True)
+    tag_id: Mapped[int] = mapped_column(ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True, index=True)
+    added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 

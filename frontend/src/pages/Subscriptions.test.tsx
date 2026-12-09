@@ -112,4 +112,13 @@ describe('SubscriptionsPage', () => {
     await user.selectOptions(screen.getByLabelText('Filter by subscription'), 'false');
     await waitFor(() => expect(seen.at(-1)).toBe('false'));
   });
+
+  it("marks the account's own channel and offers no unsubscribe for it", async () => {
+    server.use(http.get('/api/subscriptions', () => page([sub({ channel_id: 'UCme', title: 'My Own', own: true })])));
+    renderPage(<SubscriptionsPage />);
+    expect(await screen.findByText('My Own')).toBeInTheDocument();
+    expect(screen.getByTitle('The channel of your signed-in YouTube account')).toHaveTextContent('Your channel');
+    expect(screen.getByLabelText('Mode for My Own')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Unsubscribe from My Own' })).not.toBeInTheDocument();
+  });
 });

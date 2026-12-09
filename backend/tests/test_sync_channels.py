@@ -75,7 +75,7 @@ def test_subscriptions_sync_enriches_channels_and_marks_unsubscribed(client, fak
     fake_yt.add_subscription_page("UCc")
     run = sync_subscriptions(h.user_id, "manual")
     assert run.status == SyncStatus.ok and run.items_seen == 3 and run.items_new == 3
-    assert run.quota_used == 3  # 2 subscription pages + 1 channels.list batch
+    assert run.quota_used == 4  # 2 subscription pages + own channel + 1 channels.list batch
     with read_session() as s:
         a = s.get(Channel, "UCa")
         assert (a.title, a.video_count, a.uploads_playlist_id) == ("Alpha", 42, "UUa")
@@ -86,7 +86,7 @@ def test_subscriptions_sync_enriches_channels_and_marks_unsubscribed(client, fak
     sync_subscriptions(h.user_id, "manual")
     with read_session() as s:
         active = {x.channel_id: x.active for x in s.scalars(select(Subscription))}
-    assert active == {"UCa": True, "UCb": False, "UCc": True}
+    assert active == {"UCa": True, "UCb": False, "UCc": True, "UCmine": True}  # UCmine: own channel
 
 
 def test_estimate_variants_and_large_flag(client):

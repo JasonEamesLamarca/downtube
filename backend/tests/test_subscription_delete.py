@@ -67,7 +67,8 @@ def test_resubscribe_brings_channel_back_with_existing_archive(client, env, fake
     # A sync that does not list the channel does not bring it back ...
     fake_yt.add_subscription_page("UCb")
     sync_subscriptions(h.user_id, "manual")
-    assert {i["channel_id"] for i in client.get("/api/subscriptions", headers=h).json()["items"]} == {"UCb"}
+    items = client.get("/api/subscriptions", headers=h).json()["items"]
+    assert {i["channel_id"] for i in items if not i["own"]} == {"UCb"}  # UCmine: the account's own channel
 
     # ... subscribing again on YouTube does, and the archived video is counted again.
     fake_yt.subscriptions = []

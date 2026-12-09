@@ -201,6 +201,7 @@ class SubscriptionOut(ApiModel):
     failed_count: int
     shared: bool | None = None  # the channel's own sharing choice (None = global default)
     shared_effective: bool = False
+    own: bool = False  # the signed-in account's own channel (cannot be subscribed to on YouTube)
 
 
 class SubscriptionDeleteResult(ApiModel):
@@ -274,6 +275,7 @@ class MediaFileOut(ApiModel):
     shared: bool = False  # effective: visible in the Shared section
     shared_override: bool | None = None  # the video's own choice (None = inherit)
     shared_origin: ShareOriginT = "default"
+    tags: list[str] = []
 
 
 class SharingUpdate(ApiModel):
@@ -303,6 +305,23 @@ class SharedVideoOut(ApiModel):
     is_hdr: bool
     created_at: datetime
     published_at: datetime | None
+    tags: list[str] = []
+
+
+class TagOut(ApiModel):
+    name: str
+    count: int  # videos carrying the tag (in the list it was requested for)
+
+
+class TagsUpdate(ApiModel):
+    """Replace a video's tags. Names are trimmed and de-duplicated regardless of case."""
+
+    tags: list[str] = Field(max_length=20)
+
+
+class TagsOut(ApiModel):
+    video_id: str
+    tags: list[str]
 
 
 class UserOut(ApiModel):
@@ -417,6 +436,22 @@ class JobOut(ApiModel):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+
+
+class JobDeleteRequest(ApiModel):
+    """Either ``job_ids`` or ``status`` (every download of yours with that status)."""
+
+    job_ids: list[int] = Field(default=[], max_length=1000)
+    status: Literal["queued", "paused", "failed", "cancelled", "unsupported", "skipped"] | None = None
+    # Also keep the videos out of future syncs (like deleting from the library). A manual
+    # download request lifts it again.
+    exclude: bool = True
+
+
+class JobDeleteResult(ApiModel):
+    deleted: list[int]
+    excluded: int  # videos now excluded from automatic downloads for this user
+    skipped: dict[str, str]  # job id -> why it was kept
 
 
 class JobCounts(ApiModel):

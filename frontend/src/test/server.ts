@@ -6,4 +6,7 @@ import { volume } from './fixtures';
 export const server = setupServer(
   http.get('/api/downloads/volume', () => HttpResponse.json(volume)),
   http.get('/api/local-fetch/scripts', () => HttpResponse.json([])),
+  http.get('/api/library/tags', () => HttpResponse.json([])),
+  http.get('/api/shared/tags', () => HttpResponse.json([])),
+  http.get('/api/tags', () => HttpResponse.json([])),
 );

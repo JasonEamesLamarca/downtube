@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-09
+
+### Added
+- **Delete downloads.** On the Downloads page, the Queued, Paused, Failed, Cancelled and Other tabs
+  have *Delete selected* and *Delete all* buttons. Archived files are never touched; by default the
+  videos are also kept out of future syncs, as when deleting from the library (a manual request lifts
+  that). Running and completed downloads, and downloads another user also wants, are kept.
+- **Your own channel on the Subscriptions page.** The subscriptions sync also lists the channel of the
+  signed-in YouTube account, marked *Your channel*, so it can be archived like a subscription
+  (YouTube does not let you subscribe to it). Only the channel chosen at sign-in is listed.
+- **Administrators can stop sharing and delete videos in the Shared section.** Deleting keeps a
+  record for every user who has the video, so no sync downloads it again; *Delete permanently*
+  removes every record.
+- **Tags.** Label videos in the Library (details panel) and filter the Library and the Shared
+  section by tag. Tags are shared by everyone; administrators can also tag from the Shared section.
+
+### Changed
+- Database migration 0005: `tags`, `video_tags` and `subscriptions.own`.
+
 ## [0.8.1] - 2026-12-08
 
 ### Added
