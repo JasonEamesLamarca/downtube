@@ -23,7 +23,7 @@ dev = [
   "pytest-cov>=7.1",
   "respx>=0.23.1",
   "ruff>=0.17.6",
-  "mypy>=2.4",
+  "mypy>=2.4.1",
   "pip-audit>=2.10.1",
 ]
 
