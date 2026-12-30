@@ -54,6 +54,16 @@ def _aware(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
+def _release(db: Session) -> None:
+    """Give the request's read connection back to the pool before opening a write session.
+
+    Holding it while waiting for a second connection lets a burst of requests use up the whole pool
+    and block each other until the pool timeout. Loaded objects stay usable (``expire_on_commit=False``);
+    the session takes a connection again when it is next used.
+    """
+    db.commit()
+
+
 def auth_context(request: Request, db: Session = Depends(request_db)) -> AuthContext:
     """Authenticate the session cookie; enforce CSRF on mutating methods."""
     raw = request.cookies.get(COOKIE_NAME)
@@ -69,6 +79,7 @@ def auth_context(request: Request, db: Session = Depends(request_db)) -> AuthCon
     role = role_of(user, db)
     if role == "viewer" and (viewer_signup(db) == "off" or user.status == UserStatus.blocked):
         # Not on the allowlist (any more) and viewers are not admitted: revoke immediately.
+        _release(db)
         with write_session() as w:
             w.execute(delete(WebSession).where(WebSession.user_id == user.id))
         raise ApiError(401, "unauthenticated", "account is no longer allowed")
@@ -77,6 +88,7 @@ def auth_context(request: Request, db: Session = Depends(request_db)) -> AuthCon
         if not sent or not constant_time_equals(sent, sess.csrf_token):
             raise ApiError(403, "csrf_failed", "missing or invalid CSRF token")
     if now - _aware(sess.last_seen_at) > timedelta(minutes=5):  # throttled: avoid a write on every request
+        _release(db)
         with write_session() as w:
             row = w.get(WebSession, sess.id_hash)
             if row is not None:
