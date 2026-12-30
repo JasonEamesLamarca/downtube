@@ -336,6 +336,7 @@ Synology-specific problems (CPU quota error, ACLs, SSH forwarding, DNS, double N
 | The site works from some networks and not others | A router without NAT loopback, split DNS missing, or clients using a mix of DNS servers. | Test from a phone on mobile data first. If that works, fix DNS inside the LAN (see synology.md). |
 | An online "is it up" or fetch service cannot reach the site, but browsers can | Some fetch services are blocked or refused by your host or network. | Do not rely on one service. Check from a phone on mobile data or a multi-location checker. |
 | Downloads were running when the container restarted | Expected during an upgrade. | Nothing to do. Jobs return to `queued`, resume from the partial files in `/temp`, and the restart does not use up a retry attempt. |
+| The site stops answering for a minute or two, then recovers; the container log shows `QueuePool limit of size 5 overflow 10 reached` | Before 0.9.1, a burst of signed-in requests after a pause could use up the database connection pool. | Update to 0.9.1 or later. |
 | Health is `degraded`, or sign-in is not configured | Missing secret, or setup is not complete. | Read `docker compose logs downtube`. For a new install, open `/setup` and use the setup code from the log. |
 
 ## Logs

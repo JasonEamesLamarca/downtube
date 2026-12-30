@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-30
+
+### Fixed
+- **The site no longer hangs for a minute or two when many requests arrive at once after a pause.**
+  A signed-in request kept its database connection while it opened a second one to record when the
+  session was last seen (at most once every five minutes). A burst of requests, such as a page of
+  thumbnails, could then use all 15 connections of the pool, and the requests blocked each other
+  until the 30-second pool timeout (`QueuePool limit of size 5 overflow 10 reached` in the container
+  log, failed health checks). The request now returns its connection before that write.
+
 ## [0.9.0] - 2026-12-09
 
 ### Added
